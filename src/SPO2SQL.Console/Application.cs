@@ -330,24 +330,15 @@ public sealed class Application : BackgroundService
         string? userId,
         string? password,
         bool enforceEncryption,
-        bool useAzureIdentity)
-    {
-        if (enforceEncryption && (!encryptionEnabled || trustsServerCertificate))
-        {
-            return "SQL encryption enforcement requires Encrypt=true and TrustServerCertificate=false.";
-        }
-
-        if (useAzureIdentity &&
-            (integratedSecurity ||
-             !string.IsNullOrEmpty(userId) ||
-             !string.IsNullOrEmpty(password)))
-        {
-            return "Sql:UseAzureIdentity=true requires a passwordless connection string: remove User ID/Password " +
-                   "and Integrated Security (Entra ID tokens are acquired via DefaultAzureCredential).";
-        }
-
-        return null;
-    }
+        bool useAzureIdentity) =>
+        SPO2SQL.SqlServer.SqlConnectionPolicy.Evaluate(
+            encryptionEnabled,
+            trustsServerCertificate,
+            integratedSecurity,
+            userId,
+            password,
+            enforceEncryption,
+            useAzureIdentity);
 
     internal static bool MatchesListFilter(XmlConfig.ListConfiguration list, string? listFilter) =>
         XmlConfig.ConfigurationReader.MatchesListFilter(list, listFilter);
@@ -398,6 +389,8 @@ public sealed class Application : BackgroundService
         CommandTimeoutSeconds = _sqlOptions.CommandTimeoutSeconds,
         ApplyCommandTimeoutSeconds = _sqlOptions.ApplyCommandTimeoutSeconds ?? _sqlOptions.CommandTimeoutSeconds,
         UseAzureIdentityForSql = _sqlOptions.UseAzureIdentity,
+        EnforceEncryption = _sqlOptions.EnforceEncryption,
+        AllowLegacyAuthentication = _appOptions.AllowLegacyAuthentication,
         SoftDeleteRetentionDays = _sqlOptions.SoftDeleteRetentionDays,
         AllowEmptyFullSync = _sqlOptions.AllowEmptyFullSync,
         BatchSize = _sqlOptions.BatchSize,
@@ -615,7 +608,8 @@ public sealed class Application : BackgroundService
             var checker = new HealthChecker
             {
                 TimeoutSeconds = settings.SharePointTimeoutSeconds,
-                UseAzureIdentity = settings.UseAzureIdentityForSql
+                UseAzureIdentity = settings.UseAzureIdentityForSql,
+                EnforceEncryption = settings.EnforceEncryption
             };
 
             var result = await checker.PerformHealthCheckAsync(

@@ -20,6 +20,16 @@ public static class SPOUserFactory
     {
         ArgumentNullException.ThrowIfNull(settings);
 
+        // Legacy ROPC requires explicit opt-in at every entry point, not
+        // just in the console host's startup validation.
+        if (!settings.HasAppOnlyAuth && !settings.AllowLegacyAuthentication)
+        {
+            throw new InvalidOperationException(
+                "Legacy username/password authentication is disabled. Configure app-only " +
+                "authentication (TenantId, ClientId, CertificatePath) or set " +
+                "AllowLegacyAuthentication=true to opt in explicitly.");
+        }
+
         return settings.HasAppOnlyAuth
             ? new SPOUser(new AppOnlyAuthSettings(
                 settings.TenantId!,

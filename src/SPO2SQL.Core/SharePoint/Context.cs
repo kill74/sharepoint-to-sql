@@ -46,16 +46,18 @@ public class Context : IDisposable
             ArgumentNullException.ThrowIfNull(SPOUser);
 
             var clientContext = new ClientContext(url);
+            // Track immediately: any failure below (e.g. auth registration)
+            // must not leak the undisposed context.
+            ClientContext? previousContext = Ctx;
+            Ctx = clientContext;
+            previousContext?.Dispose();
+
             if (TimeoutSeconds > 0)
             {
                 clientContext.RequestTimeout = TimeoutSeconds * 1000;
             }
 
             SPOUser.ApplyAuthentication(clientContext, url);
-
-            ClientContext? previousContext = Ctx;
-            Ctx = clientContext;
-            previousContext?.Dispose();
 
             Web currentWeb = Ctx.Web;
             web = currentWeb;

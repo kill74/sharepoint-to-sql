@@ -252,6 +252,7 @@ internal sealed class RefreshSQLLists
                 SoftDeleteRetentionDays = settings.SoftDeleteRetentionDays,
                 ConnectionString = settings.SqlConnectionString,
                 UseAzureIdentityForSql = settings.UseAzureIdentityForSql,
+                EnforceSqlEncryption = settings.EnforceEncryption,
                 ApplyCommandTimeoutSeconds = settings.ApplyCommandTimeoutSeconds,
                 AllowEmptyFullSync = settings.AllowEmptyFullSync,
                 MaxRetries = settings.MaxRetries,
@@ -347,7 +348,7 @@ internal sealed class RefreshSQLLists
         try
         {
             await using var connection = await SqlConnectionFactory.CreateOpenConnectionAsync(
-                settings.SqlConnectionString, settings.UseAzureIdentityForSql, cancellationToken).ConfigureAwait(false);
+                settings.SqlConnectionString, settings.UseAzureIdentityForSql, cancellationToken, settings.EnforceEncryption).ConfigureAwait(false);
             int purged = await SqlSyncStore.PurgeSyncRunHistoryAsync(
                 connection,
                 settings.CommandTimeoutSeconds,
@@ -385,7 +386,7 @@ internal sealed class RefreshSQLLists
             // that triggered it may be the cancellation itself), so it runs
             // on CancellationToken.None like the apply-path recorder.
             await using var connection = await SqlConnectionFactory.CreateOpenConnectionAsync(
-                settings.SqlConnectionString, settings.UseAzureIdentityForSql, CancellationToken.None).ConfigureAwait(false);
+                settings.SqlConnectionString, settings.UseAzureIdentityForSql, CancellationToken.None, settings.EnforceEncryption).ConfigureAwait(false);
 
             var store = new SqlSyncStore(
                 connection,

@@ -99,7 +99,7 @@ public static class Logger
             _ => "INFO"
         };
 
-        string line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [{levelName}] {message}";
+        string line = $"[{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss.fff}Z] [{levelName}] {message}";
         lock (Sync)
         {
             Console.WriteLine(line);

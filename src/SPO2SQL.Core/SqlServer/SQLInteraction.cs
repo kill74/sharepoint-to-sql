@@ -84,6 +84,9 @@ internal sealed class SQLInteraction : IDisposable, IAsyncDisposable
     /// <summary>Authenticate to SQL with Entra ID instead of a connection-string password.</summary>
     public bool UseAzureIdentityForSql { get; set; }
 
+    /// <summary>Enforce Encrypt=true / TrustServerCertificate=false on created connections.</summary>
+    public bool EnforceSqlEncryption { get; set; } = true;
+
     /// <summary>Timeout for transactional apply commands (0 = fall back to CommandTimeoutSeconds).</summary>
     public int ApplyCommandTimeoutSeconds { get; set; }
 
@@ -293,7 +296,7 @@ internal sealed class SQLInteraction : IDisposable, IAsyncDisposable
             : ConfigurationReader.GetSqlConnectionString();
         Logger.Log(1, "[Build] Establishing SQL connection...");
         var connection = await SqlConnectionFactory.CreateOpenConnectionAsync(
-            connectionString, UseAzureIdentityForSql, CancellationToken).ConfigureAwait(false);
+            connectionString, UseAzureIdentityForSql, CancellationToken, EnforceSqlEncryption).ConfigureAwait(false);
         Connection = connection;
 
         var store = new SqlSyncStore(
@@ -523,7 +526,7 @@ internal sealed class SQLInteraction : IDisposable, IAsyncDisposable
         try
         {
             await using var connection = await SqlConnectionFactory.CreateOpenConnectionAsync(
-                ConnectionString, UseAzureIdentityForSql, CancellationToken.None).ConfigureAwait(false);
+                ConnectionString, UseAzureIdentityForSql, CancellationToken.None, EnforceSqlEncryption).ConfigureAwait(false);
             var freshStore = new SqlSyncStore(connection, record.TableName, CommandTimeoutSeconds, ApplyCommandTimeoutSeconds);
             await freshStore.EnsureMetadataTableAsync(CancellationToken.None).ConfigureAwait(false);
             await freshStore.RecordSyncRunAsync(record, CancellationToken.None).ConfigureAwait(false);

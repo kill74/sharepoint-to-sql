@@ -34,6 +34,12 @@ public sealed record SyncSettings
     /// <summary>Authenticate to SQL with Entra ID (DefaultAzureCredential) instead of a connection-string password.</summary>
     public bool UseAzureIdentityForSql { get; init; }
 
+    /// <summary>Require Encrypt=true / TrustServerCertificate=false on every SQL connection (factory-enforced).</summary>
+    public bool EnforceEncryption { get; init; } = true;
+
+    /// <summary>Explicit opt-in for legacy username/password SharePoint authentication (factory-enforced).</summary>
+    public bool AllowLegacyAuthentication { get; init; }
+
     /// <summary>Timeout for transactional apply commands; resolved by the host (falls back to CommandTimeoutSeconds).</summary>
     public int ApplyCommandTimeoutSeconds { get; init; } = 300;
 

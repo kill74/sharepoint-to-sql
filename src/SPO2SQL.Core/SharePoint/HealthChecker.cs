@@ -12,6 +12,9 @@ public class HealthChecker
     /// <summary>Probe SQL with Entra ID tokens instead of connection-string credentials.</summary>
     public bool UseAzureIdentity { get; set; }
 
+    /// <summary>Enforce Encrypt=true / TrustServerCertificate=false on the SQL probe connection.</summary>
+    public bool EnforceEncryption { get; set; } = true;
+
     public class HealthCheckResult
     {
         public bool IsHealthy { get; set; } = true;
@@ -155,7 +158,7 @@ public class HealthChecker
             }
 
             await using var connection = await SqlServer.SqlConnectionFactory.CreateOpenConnectionAsync(
-                sqlConnectionString, UseAzureIdentity, cancellationToken).ConfigureAwait(false);
+                sqlConnectionString, UseAzureIdentity, cancellationToken, EnforceEncryption).ConfigureAwait(false);
 
             Logger.Log(3, "✓ SQL Server connectivity verified.");
         }

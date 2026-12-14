@@ -23,8 +23,10 @@ public class SqlConnectionFactoryTests
     [Fact]
     public void CreateConnection_WithAzureIdentity_StripsCredentialsAndSetsTokenCallback()
     {
+        // Enforcement off: stripping is the belt-and-braces path for callers
+        // who opted out of the policy check.
         using var connection = SqlConnectionFactory.CreateConnection(
-            PasswordConnectionString + "Integrated Security=true;", useAzureIdentity: true);
+            PasswordConnectionString + "Integrated Security=true;", useAzureIdentity: true, enforceEncryption: false);
 
         connection.AccessTokenCallback.Should().NotBeNull();
         connection.ConnectionString.Should().NotContain("TopSecret123");
@@ -33,6 +35,35 @@ public class SqlConnectionFactoryTests
         builder.UserID.Should().BeEmpty();
         builder.Password.Should().BeEmpty();
         builder.IntegratedSecurity.Should().BeFalse();
+    }
+
+    [Fact]
+    public void CreateConnection_EnforcementOnByDefault_RejectsUnencryptedString()
+    {
+        Action act = () => SqlConnectionFactory.CreateConnection(
+            "Server=sql01;Database=SPO2SQL;Encrypt=false;TrustServerCertificate=true;Integrated Security=true;",
+            useAzureIdentity: false);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*Encrypt=true*");
+    }
+
+    [Fact]
+    public void CreateConnection_EnforcementOff_AllowsUnencryptedString()
+    {
+        using var connection = SqlConnectionFactory.CreateConnection(
+            "Server=sql01;Database=SPO2SQL;Encrypt=false;TrustServerCertificate=true;Integrated Security=true;",
+            useAzureIdentity: false,
+            enforceEncryption: false);
+
+        connection.Should().NotBeNull();
+    }
+
+    [Fact]
+    public void CreateConnection_AzureIdentityWithPassword_IsRejectedByPolicy()
+    {
+        Action act = () => SqlConnectionFactory.CreateConnection(PasswordConnectionString, useAzureIdentity: true);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*passwordless*");
     }
 
     private sealed class FakeCredential : TokenCredential

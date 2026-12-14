@@ -32,10 +32,21 @@ internal static class SqlConnectionFactory
         return new SqlAuthenticationToken(result.Token, result.ExpiresOn);
     }
 
-    /// <summary>Creates an unopened connection; Entra token acquisition is wired before Open when requested.</summary>
-    public static SqlConnection CreateConnection(string connectionString, bool useAzureIdentity)
+    /// <summary>
+    /// Creates an unopened connection; Entra token acquisition is wired before
+    /// Open when requested. Encryption policy is enforced here (not only in
+    /// the host) unless <paramref name="enforceEncryption"/> is explicitly false.
+    /// </summary>
+    public static SqlConnection CreateConnection(
+        string connectionString, bool useAzureIdentity, bool enforceEncryption = true)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+
+        if (enforceEncryption &&
+            SqlConnectionPolicy.Validate(connectionString, enforceEncryption: true, useAzureIdentity) is string policyError)
+        {
+            throw new InvalidOperationException(policyError);
+        }
 
         var connection = new SqlConnection(connectionString);
         if (!useAzureIdentity)
@@ -63,9 +74,9 @@ internal static class SqlConnectionFactory
 
     /// <summary>Creates and opens a connection.</summary>
     public static async Task<SqlConnection> CreateOpenConnectionAsync(
-        string connectionString, bool useAzureIdentity, CancellationToken cancellationToken)
+        string connectionString, bool useAzureIdentity, CancellationToken cancellationToken, bool enforceEncryption = true)
     {
-        SqlConnection connection = CreateConnection(connectionString, useAzureIdentity);
+        SqlConnection connection = CreateConnection(connectionString, useAzureIdentity, enforceEncryption);
         try
         {
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);

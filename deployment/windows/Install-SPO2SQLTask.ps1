@@ -22,8 +22,9 @@
 
 .PARAMETER UserName
     Account the task runs as (DOMAIN\user or machine\user). Defaults to the
-    current user. Must match - misses for domain accounts are the classic
-    reason scheduled syncs silently never fire.
+    current user. When -Credential is supplied its user name wins and this
+    parameter is ignored. Wrong/mismatched accounts are the classic reason
+    scheduled syncs silently never fire.
 
 .PARAMETER Credential
     PSCredential for -UserName. When supplied, the task runs whether the
@@ -97,5 +98,6 @@ $settings = New-ScheduledTaskSettingsSet `
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger `
     -Principal $principal -Settings $settings @registerArgs -Force | Out-Null
 
-Write-Host "Registered scheduled task '$TaskName' (daily at $At as $UserName, IgnoreNew, ${TimeLimitHours}h limit, no restart-on-failure)."
+$effectiveUser = if ($Credential) { $Credential.UserName } else { $UserName }
+Write-Host "Registered scheduled task '$TaskName' (daily at $At as $effectiveUser, IgnoreNew, ${TimeLimitHours}h limit, no restart-on-failure)."
 Write-Host "Pre-flight first (as the task account):  & '$exe' --validate-only"

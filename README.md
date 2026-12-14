@@ -28,7 +28,7 @@ exit codes your scheduler can alert on.
   <a href="https://github.com/kill74/sharepoint-to-sql/stargazers">★ Star</a>
 </p>
 
-<img src="docs/assets/demo.gif" alt="Animated SPO2SQL terminal run: --validate-only pre-flight, then an incremental sync of 12 lists into SQL Server, exit 0" width="760" />
+<img src="docs/assets/demo.gif" alt="Animated SPO2SQL terminal run: --validate-only pre-flight, then an incremental sync of three lists into SQL Server, exit 0" width="760" />
 
 </div>
 
@@ -81,6 +81,11 @@ on the destination database.
 # 1. Get it — release binary (linux-x64 / linux-arm64 / win-x64, framework-dependent)
 #    from https://github.com/kill74/sharepoint-to-sql/releases, or Docker:
 docker build -t spo2sql:local .
+#    (Run the steps below from the extracted release folder; from a source
+#    clone the sample is at src/SPO2SQL.Console/XmlConfig/ and the built
+#    binary under src/SPO2SQL.Console/bin/Release/net10.0/.)
+#    Docker: docker run --rm --env-file spo2sql.env \
+#              -v "$PWD/XmlConfig:/app/XmlConfig:ro" spo2sql:local --validate-only
 
 # 2. Configure — env file (see deployment/environment.example), then mappings:
 cp XmlConfig/UserConfig.sample.xml XmlConfig/UserConfig.xml   # edit: real lists, drop ignore="true"
@@ -153,6 +158,7 @@ src/
     Configuration/             SyncSettings snapshot for the pipeline
     Security/                  Credential providers (env, DPAPI, configured)
     SharePoint/                MSAL auth, paged CSOM reads, retry, CAML, health
+    Logging/                   Static logger bridge to Microsoft.Extensions.Logging
     SqlServer/                 Schema + drift, staging apply, checkpoint, applock
     Telemetry/                 OpenTelemetry meter/gauge and activity source
     XmlConfig/                 Legacy list/column mapping reader + validation
@@ -208,7 +214,7 @@ classes in `src/SPO2SQL.Console/Configuration/`):
 | `Sql:UseAzureIdentity` | `false` | Entra ID (passwordless) SQL authentication |
 | `Sql:EnforceEncryption` | `true` | Require `Encrypt=true`, `TrustServerCertificate=false` |
 | `Sql:SoftDeleteRetentionDays` | `0` (off) | Hard-delete expired soft-deletes + old `SyncRuns` history |
-| `Sql:SharePointPageSize` / `SqlBulkCopyBatchSize` | fallback `BatchSize` (500) | Tune CSOM paging and bulk-copy independently |
+| `Sql:SharePointPageSize` / `Sql:SqlBulkCopyBatchSize` | fallback `BatchSize` (500) | Tune CSOM paging and bulk-copy independently |
 
 On Windows, `--setup-secrets` stores legacy credentials in the current user's
 DPAPI-protected store. List/column mappings come from the XML at
@@ -293,14 +299,14 @@ cancellation rolls back without advancing the checkpoint.
 
 | Suite | Command | Scope |
 | --- | --- | --- |
-| Unit (191) | `dotnet test SPO2SQL.sln --filter "FullyQualifiedName!~IntegrationTests&FullyQualifiedName!~LiveTests"` | Mapping, CAML, retry, options/switches/policy, reader conversion, metrics, alerts |
-| SQL integration (28) | `SPO2SQL_TEST_SQL_CONNECTION=... dotnet test tests/SPO2SQL.IntegrationTests` | Upsert, checkpoint atomicity, rollback (incl. reconciliation + cancellation), locking, drift, migration, retention |
+| Unit | `dotnet test SPO2SQL.sln --filter "FullyQualifiedName!~IntegrationTests&FullyQualifiedName!~LiveTests"` | Mapping, CAML, retry, options/switches/policy, reader conversion, metrics, alerts |
+| SQL integration | `SPO2SQL_TEST_SQL_CONNECTION=... dotnet test tests/SPO2SQL.IntegrationTests` | Upsert, checkpoint atomicity, rollback (incl. reconciliation + cancellation), locking, drift, migration, retention |
 | Live SharePoint (opt-in) | `dotnet test tests/SPO2SQL.LiveTests` with `SPO2SQL_LIVE_SP_*` env | Real-tenant auth token + metadata/first-page read; weekly CI when secrets are configured |
 
 ```bash
 docker run -d --name spo2sql-sql -e ACCEPT_EULA=Y \
   -e MSSQL_SA_PASSWORD='YourStrong!Passw0rd' -p 1433:1433 \
-  mcr.microsoft.com/mssql/server:2022-latest
+  mcr.microsoft.com/mssql/server:2022-latest@sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff
 export SPO2SQL_TEST_SQL_CONNECTION="Server=localhost,1433;Database=master;User Id=sa;Password=YourStrong!Passw0rd;TrustServerCertificate=true"
 dotnet test tests/SPO2SQL.IntegrationTests
 ```

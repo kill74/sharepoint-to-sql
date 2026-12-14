@@ -101,10 +101,13 @@ public sealed class SPOUser : IDisposable
             return cached.AccessToken;
         }
 
-        SemaphoreSlim scopeLock = _tokenLocks.GetOrAdd(scope, static _ => new SemaphoreSlim(1, 1));
+        // Increment BEFORE touching the lock dictionary: a concurrent
+        // Dispose must observe this acquisition as in-flight (deferring
+        // resource teardown) even if this thread pauses right here.
         Interlocked.Increment(ref _tokenAcquisitionsInFlight);
         try
         {
+            SemaphoreSlim scopeLock = _tokenLocks.GetOrAdd(scope, static _ => new SemaphoreSlim(1, 1));
             bool acquired = await scopeLock.WaitAsync(s_tokenLockTimeout).ConfigureAwait(false);
             if (!acquired)
             {

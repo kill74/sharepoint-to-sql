@@ -13,13 +13,14 @@ Storyboard (~14 s):
   2. `./SPO2SQL.Console` — incremental sync streams three lists into SQL.
   3. Summary + exit 0, then a SharePoint -> SPO2SQL -> SQL end card.
 
-Palette matches docs/assets/demo.svg. Requires Pillow + ffmpeg:
+Palette matches the docs site theme. Requires Pillow + ffmpeg:
 
   python3 tools/make-demo-gif.py
 
 Output: docs/assets/demo.gif (960x540, 30 fps, palette-encoded).
 """
 
+import math
 import random
 import shutil
 import subprocess
@@ -55,10 +56,10 @@ COLORS = {
     "teal": TEAL,
 }
 
+# Only glyph-complete fallbacks: the storyboard uses ✓, →, · and —.
 FONT_CANDIDATES = [
     "/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Regular.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-    "/usr/share/fonts/noto/NotoSansMono-Regular.ttf",
 ]
 BOLD_CANDIDATES = [
     "/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Bold.ttf",
@@ -335,7 +336,7 @@ def build_timeline() -> tuple[Timeline, float, float, float]:
     tl.spinner("Running health checks…", 1.15)
     tl.line("✓ Health checks passed (SharePoint, SQL)", "sky")
     tl.t += 0.22
-    tl.line("✓ 12 lists accessible — no data written", "sky")
+    tl.line("✓ 3 lists accessible — no data written", "sky")
     tl.t += 0.3
     tl.line("", "dim")
     tl.hesitate(0.45)  # reads the result before continuing
@@ -343,7 +344,7 @@ def build_timeline() -> tuple[Timeline, float, float, float]:
     # --- Command 2: bare sync, typed confidently ---------------------------
     tl.type_keys("./SPO2SQL.Console", scale=0.8)
     tl.enter()
-    tl.line("[info] Incremental sync · 12 lists · parallel 8", "sky")
+    tl.line("[info] Incremental sync · 3 lists · parallel 8", "sky")
 
     lists = [("Invoices", "316"), ("Activities", "4,902"), ("Tasks", "1,248")]
     sync_start = tl.t
@@ -352,7 +353,10 @@ def build_timeline() -> tuple[Timeline, float, float, float]:
         tl.line(f"  [ ok ] {name:<12} → {rows:>7} rows", "green")
         tl.t += 0.12
     tl.progress_window = (sync_start, tl.t, len(lists))
-    tl.line("[info] Sync summary: 12/12 succeeded, 0 failed", "sky")
+    # Wrapped at the terminal edge, as a real terminal would (the exact
+    # one-line format exceeds the frame width at this font size).
+    tl.line("[info] Sync summary: 3/3 list(s) succeeded, 0 failed,", "sky")
+    tl.line("0 already running (skipped).", "sky")
     tl.t += 0.18
     tl.line("[done] exit 0  ·  checkpoint committed", "green", bold=True)
     tl.t += 0.5
@@ -369,7 +373,7 @@ def main() -> None:
         raise SystemExit("ffmpeg is required to encode the GIF (palettegen).")
 
     timeline, fade_out_start, card_start, total = build_timeline()
-    frame_count = int(total * FPS)
+    frame_count = math.ceil(total * FPS)
     card = end_card_frame()
     first_frame = timeline.render(0.0)
     final_terminal = timeline.render(fade_out_start)

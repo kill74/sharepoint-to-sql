@@ -19,8 +19,20 @@ public sealed class TerminalProgress : IProgress<SyncProgress>, IDisposable
     private const int BarCells = 24;
 
     private readonly object _gate = new();
+    private readonly TextWriter _writer;
     private int _lastLineLength;
     private bool _disposed;
+
+    public TerminalProgress()
+        : this(Console.Out)
+    {
+    }
+
+    internal TerminalProgress(TextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        _writer = writer;
+    }
 
     /// <summary>Formats one progress line (pure; spinner frame is explicit for tests).</summary>
     internal static string FormatLine(SyncProgress progress, int spinnerFrame)
@@ -58,8 +70,18 @@ public sealed class TerminalProgress : IProgress<SyncProgress>, IDisposable
                 ? new string(' ', _lastLineLength - line.Length)
                 : string.Empty;
 
-            Console.Out.Write($"\r{line}{padding}");
-            Console.Out.Flush();
+            try
+            {
+                _writer.Write($"\r{line}{padding}");
+                _writer.Flush();
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+            {
+                // Cosmetic display only: a broken/closed terminal must never
+                // abort or mask a sync.
+                return;
+            }
+
             _lastLineLength = Math.Max(line.Length, _lastLineLength);
         }
     }
@@ -91,8 +113,16 @@ public sealed class TerminalProgress : IProgress<SyncProgress>, IDisposable
     {
         if (_lastLineLength > 0)
         {
-            Console.Out.Write($"\r{new string(' ', _lastLineLength)}\r");
-            Console.Out.Flush();
+            try
+            {
+                _writer.Write($"\r{new string(' ', _lastLineLength)}\r");
+                _writer.Flush();
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+            {
+                // Best-effort cosmetic clear; see Report.
+            }
+
             _lastLineLength = 0;
         }
     }

@@ -1,7 +1,7 @@
 # SPO2SQL — one-shot scheduled synchronizer.
 # Build:  docker build -t spo2sql:local .
 # Run:    docker run --rm --env-file spo2sql.env -v /path/to/XmlConfig:/app/XmlConfig:ro spo2sql:local --validate-only
-#         docker run --rm --env-file spo2sql.env -v /path/to/XmlConfig:/app/XmlConfig:ro spo2sql:local
+#         docker run --rm --env-file spo2sql.env -v /path/to/XmlConfig:/app/XmlConfig:ro spo2sql:local --Application:ValidateOnly=false
 # See deployment/environment.example for the SPO2SQL_* variables.
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd AS build

@@ -55,7 +55,7 @@
     <section class="hero" id="top">
       <div class="wrap hero-inner">
         <div class="hero-copy">
-          <p class="eyebrow"><span class="dot"></span> v2.2 &middot; .NET 10 &middot; MIT licensed</p>
+          <p class="eyebrow"><span class="dot"></span> v2.2.0 &middot; .NET 10 &middot; MIT licensed</p>
           <h1>SharePoint Online,<br><span class="gradient-text">replicated to SQL Server.</span></h1>
           <p class="lede">
             An unattended console service that syncs SharePoint list data into SQL Server tables &mdash;
@@ -80,7 +80,7 @@
               <span class="terminal-dots"><i></i><i></i><i></i></span>
               <span class="terminal-title">sync &mdash; scheduled run</span>
             </div>
-            <pre class="terminal-body"><code><span class="t-dim">$</span> dotnet run --project SPO2SQL.Console
+            <pre class="terminal-body"><code><span class="t-dim">$</span> dotnet run --project src/SPO2SQL.Console/SPO2SQL.Console.csproj
 <span class="t-info">[info]</span> Health checks passed (SharePoint, SQL)
 <span class="t-info">[info]</span> Syncing 12 lists · max parallel 8
 <span class="t-ok">[ ok ]</span> Tasks       → 1,248 rows
@@ -174,7 +174,7 @@
           <div class="arch-card">
             <h3>Read path</h3>
             <ul>
-              <li>MSAL token acquisition, cached per site</li>
+              <li>MSAL token acquisition, cached per tenant host</li>
               <li>CSOM paged reads (mapped fields only, streamed page-by-page)</li>
               <li>Cancellation-aware retry with jitter</li>
               <li>Forward-only reader streams rows to SQL</li>
@@ -200,8 +200,10 @@
     Security/          Credential provider chain
     SharePoint/        Auth, paged reads, retry, CAML
     SqlServer/         Table management and transactional transfer
+    Telemetry/         OpenTelemetry meter and activity source
+    Logging/           Static logger bridge to Microsoft.Extensions.Logging
     XmlConfig/         Legacy list/column mapping reader
-tests/                 xUnit unit tests
+tests/                 Unit, SQL integration and live smoke suites
 docs/                  Configuration, security, performance notes</code></pre>
         </div>
       </div>
@@ -223,7 +225,7 @@ docs/                  Configuration, security, performance notes</code></pre>
               <h3>Restore, build and test</h3>
               <div class="code-block"><button class="copy-button" type="button" aria-label="Copy commands">Copy</button><pre><code>dotnet restore SPO2SQL.sln
 dotnet build SPO2SQL.sln --no-restore -warnaserror
-dotnet test SPO2SQL.sln --no-build --no-restore
+dotnet test SPO2SQL.sln --filter "FullyQualifiedName!~IntegrationTests&FullyQualifiedName!~LiveTests"
 dotnet format SPO2SQL.sln --verify-no-changes --no-restore</code></pre></div>
               <p>Warnings are treated as errors and nullable reference types are enforced without blanket suppressions.</p>
             </div>
@@ -307,7 +309,7 @@ export SPO2SQL_Sql__ConnectionString="Server=...;Encrypt=true;TrustServerCertifi
         <div class="section-head">
           <p class="eyebrow">Tuning</p>
           <h2>Performance notes</h2>
-          <p class="section-sub">SPO2SQL is I/O-bound: time goes to SharePoint REST calls and SQL bulk copies. Tune the knobs, not the language.</p>
+          <p class="section-sub">SPO2SQL is I/O-bound: time goes to SharePoint CSOM calls and SQL bulk copies. Tune the knobs, not the language.</p>
         </div>
 
         <div class="perf-grid">

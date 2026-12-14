@@ -215,6 +215,14 @@ SELECT [Status], [ItemsUpdated], [DurationMs] FROM [SyncRuns] WHERE [RunId] = @r
             connection, commandTimeoutSeconds: 60, cutoffUtc: T2.AddDays(1), CancellationToken.None);
         Convert.ToInt32(await purgeCheck.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture)
             .Should().Be(0, "the once-per-run history purge removes expired rows");
+
+        // Retention lazily created its filtered index on this table.
+        await using SqlCommand indexCheck = connection.CreateCommand();
+        indexCheck.CommandText =
+            "SELECT COUNT(*) FROM sys.indexes WHERE object_id = OBJECT_ID(@table) AND name = N'IX_T_Retention_Retention'";
+        indexCheck.Parameters.AddWithValue("@table", $"[{table}]");
+        Convert.ToInt32(await indexCheck.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture)
+            .Should().Be(1);
     }
 
     [Fact]
@@ -373,8 +381,6 @@ SELECT [Status], [ItemsUpdated], [DurationMs] FROM [SyncRuns] WHERE [RunId] = @r
                 Func<Task> act = () => second.AcquireSyncLockAsync(CancellationToken.None);
                 await act.Should().ThrowAsync<SyncLockHeldException>();
             }
-
-            first.Should().NotBeNull();
         }
 
         await using var thirdConnection = new SqlConnection(_fixture.ConnectionString);
@@ -860,10 +866,16 @@ INSTEAD OF INSERT AS BEGIN SET NOCOUNT ON; END;";
         await entered.Task;
 
         Func<Task> second = () => ApplyAsync(store, Request(T1, T1, Item(2, "two", 2m)));
-        await second.Should().ThrowAsync<InvalidOperationException>()
-            .WithMessage("*already in progress*");
+        try
+        {
+            await second.Should().ThrowAsync<InvalidOperationException>()
+                .WithMessage("*already in progress*");
+        }
+        finally
+        {
+            gate.SetResult(); // never strand the first apply if the assert fails
+        }
 
-        gate.SetResult();
         await first;
 
         (await GetRowsAsync(connection, table)).Should().ContainSingle();
@@ -922,6 +934,32 @@ SELECT COUNT(*) FROM [SchemaVersions] WHERE [Version] = 1";
         Func<Task> act = () => store.ValidateColumnTypesAsync(wider, CancellationToken.None);
         await act.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("*Schema drift*Title*narrower*");
+    }
+
+    [Fact]
+    public async Task PooledConnection_ClearPoolReleasesSessionLock()
+    {
+        _fixture.SkipIfUnavailable();
+
+        string pooledConnectionString =
+            new SqlConnectionStringBuilder(_fixture.ConnectionString) { Pooling = true }.ConnectionString;
+
+        // Simulate a failed applock release: clearing the pool and then
+        // disposing (the production sequence) destroys the pooled session
+        // and must free the lock for the next pooled connection.
+        await using (var firstConnection = new SqlConnection(pooledConnectionString))
+        {
+            await firstConnection.OpenAsync();
+            var first = new SqlSyncStore(firstConnection, "T_PooledLock", commandTimeoutSeconds: 60);
+            await first.AcquireSyncLockAsync(CancellationToken.None);
+            first.ClearConnectionPool();
+        }
+
+        await using var secondConnection = new SqlConnection(pooledConnectionString);
+        await secondConnection.OpenAsync();
+        var second = new SqlSyncStore(secondConnection, "T_PooledLock", commandTimeoutSeconds: 60);
+        await second.AcquireSyncLockAsync(CancellationToken.None);
+        await second.ReleaseSyncLockAsync(CancellationToken.None);
     }
 
     [Fact]

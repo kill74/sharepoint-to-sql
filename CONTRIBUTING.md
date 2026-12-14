@@ -14,7 +14,7 @@ quality bar CI enforces, and how changes land.
 ```bash
 dotnet restore SPO2SQL.sln
 dotnet build SPO2SQL.sln --no-restore -warnaserror
-dotnet test SPO2SQL.sln --no-build --no-restore
+dotnet test SPO2SQL.sln --no-build --no-restore --filter "FullyQualifiedName!~IntegrationTests&FullyQualifiedName!~LiveTests"
 dotnet format SPO2SQL.sln --verify-no-changes --no-restore
 ```
 
@@ -29,7 +29,7 @@ the connection variable the tests fail loudly instead of passing silently:
 ```bash
 docker run -d --name spo2sql-sql -e ACCEPT_EULA=Y \
   -e MSSQL_SA_PASSWORD='YourStrong!Passw0rd' -p 1433:1433 \
-  mcr.microsoft.com/mssql/server:2022-latest
+  mcr.microsoft.com/mssql/server:2022-latest@sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff
 
 export SPO2SQL_TEST_SQL_CONNECTION="Server=localhost,1433;Database=master;User Id=sa;Password=YourStrong!Passw0rd;TrustServerCertificate=true"
 dotnet test tests/SPO2SQL.IntegrationTests

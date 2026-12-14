@@ -6,6 +6,19 @@ curated summary.
 
 ## [Unreleased]
 
+- Final pre-publication audit fixes: clock-skew safety overlap on the
+  incremental watermark; schema-lock release failures now destroy the pooled
+  session; mixed success + lock-held runs exit correctly (already-running
+  only when nothing succeeded); post-commit purges can no longer flip a
+  committed run's exit code; lock-held retries write no false `Failed`
+  history; failure metrics carry real item counts and the effective mode;
+  bounded, dispose-safe token acquisition; `--contentroot` accepted by
+  switch validation; webhook client no longer follows redirects.
+- Performance: legacy-ID backfill no longer full-scans steady-state tables
+  (filtered-index gate); retention purge uses a filtered index with two
+  sargable batched deletes; health checks, validation and sync share one
+  `SPOUser` (one Entra token acquisition per run).
+
 ## [2.2.0] — 2026-12-14
 
 ### Production readiness
@@ -65,7 +78,7 @@ curated summary.
   and `ValidateListAccessAsync`, dead store accessors, `SPOList.CAMLQuery`,
   write-only `SPOUser` credential fields, dead credential getters,
   `AverageTimePerItem`, `RetryPolicy.ToString`, unused usings/packages
-  (`Logging.Debug`, per-project `Bcl.Cryptography`, test-only `NSubstitute`),
+  (`Logging.Debug` everywhere, duplicate `Bcl.Cryptography` references outside Core, `NSubstitute` in Console.Tests),
   duplicate `TargetFramework` declarations, the shipped
   `appsettings.Development.json`, and tracked IDE files; central packages
   are the single version source (no `NU1603` suppression). CI gate fails

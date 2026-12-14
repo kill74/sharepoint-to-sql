@@ -307,7 +307,10 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'[SyncRuns
             }
             catch (Exception ex)
             {
-                Logger.LogError("[EnsureMetadata] Failed to release schema lock", ex);
+                // Destroy the pooled session so the schema lock cannot leak
+                // into the pool and block every other list for 30 s.
+                Logger.LogError("[EnsureMetadata] Failed to release schema lock; clearing pool so the locked session is destroyed", ex);
+                ClearConnectionPool();
             }
         }
     }
@@ -1035,19 +1038,28 @@ VALUES
 
         DateTime cutoff = utcNow.AddDays(-retentionDays);
 
+        await EnsureRetentionIndexAsync(cancellationToken).ConfigureAwait(false);
+
         // Batched deletes: one unbounded DELETE would take escalating locks and
         // roll back entirely on timeout, re-doing all work next run. Legacy
         // rows soft-deleted before DeletedUtc existed fall back to Snapshot.
-        // (No index covers the retention predicate, so each batch rescans;
-        // 2000-row batches keep the scan count — and lock hold time — sane.)
+        // Two sargable statements (rather than one OR predicate) so the
+        // filtered retention index serves both branches as seeks.
         const int retentionBatchSize = 2000;
-        string deleteSql = $@"
+        string deleteByDeletedUtcSql = $@"
 DELETE TOP ({retentionBatchSize}) FROM {SafeTable}
 WHERE [{SyncColumns.IsDeleted}] = 1
-  AND (([{SyncColumns.DeletedUtc}] IS NOT NULL AND [{SyncColumns.DeletedUtc}] < @cutoff)
-       OR ([{SyncColumns.DeletedUtc}] IS NULL AND [{SyncColumns.Snapshot}] IS NOT NULL AND [{SyncColumns.Snapshot}] < @cutoff))";
-        int totalDeleted = await ExecuteBatchedDeleteAsync(
-            _connection, _commandTimeoutSeconds, deleteSql, cutoff, retentionBatchSize, cancellationToken)
+  AND [{SyncColumns.DeletedUtc}] IS NOT NULL AND [{SyncColumns.DeletedUtc}] < @cutoff";
+        string deleteBySnapshotSql = $@"
+DELETE TOP ({retentionBatchSize}) FROM {SafeTable}
+WHERE [{SyncColumns.IsDeleted}] = 1
+  AND [{SyncColumns.DeletedUtc}] IS NULL AND [{SyncColumns.Snapshot}] IS NOT NULL AND [{SyncColumns.Snapshot}] < @cutoff";
+        int totalDeleted = 0;
+        totalDeleted += await ExecuteBatchedDeleteAsync(
+            _connection, _commandTimeoutSeconds, deleteByDeletedUtcSql, cutoff, retentionBatchSize, cancellationToken)
+            .ConfigureAwait(false);
+        totalDeleted += await ExecuteBatchedDeleteAsync(
+            _connection, _commandTimeoutSeconds, deleteBySnapshotSql, cutoff, retentionBatchSize, cancellationToken)
             .ConfigureAwait(false);
 
         if (totalDeleted > 0)
@@ -1122,10 +1134,15 @@ WHERE [{SyncColumns.IsDeleted}] = 1
     private async Task BackfillSourceItemIdAsync(CancellationToken cancellationToken)
     {
         await using SqlCommand command = CreateCommand();
-        // IF EXISTS probe first: steady-state runs (backfill long done) pay a
-        // read-only scan instead of taking UPDATE locks over the whole table.
+        // Gate on the filtered-index seek first: any non-NULL SourceItemId
+        // means backfill already happened (the backfill is one atomic UPDATE
+        // that runs before any apply inserts, so a mixed NULL/non-NULL state
+        // cannot arise through this app). Steady state then costs one index
+        // seek instead of a full-table IS NULL scan on every run.
         command.CommandText = $@"
 IF COL_LENGTH(@tableName, N'ID') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM {SafeTable}
+                   WHERE [{SyncColumns.SourceItemId}] IS NOT NULL)
    AND EXISTS (SELECT 1 FROM {SafeTable}
                WHERE [{SyncColumns.SourceItemId}] IS NULL AND [ID] IS NOT NULL)
 BEGIN
@@ -1135,6 +1152,42 @@ BEGIN
 END";
         command.Parameters.Add("@tableName", SqlDbType.NVarChar, 255).Value = SafeTable;
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Ensures the filtered retention index used by the soft-delete purge.
+    /// Created lazily on the first retention-enabled run for the table;
+    /// the filtered subset (% soft-deleted) keeps its maintenance cost tiny.
+    /// </summary>
+    private async Task EnsureRetentionIndexAsync(CancellationToken cancellationToken)
+    {
+        string indexName = $"IX_{_tableName}_Retention";
+        if (indexName.Length > 128)
+        {
+            indexName = indexName[..128];
+        }
+
+        await using SqlCommand check = CreateCommand();
+        check.CommandText = @"
+SELECT 1 FROM sys.indexes
+WHERE object_id = OBJECT_ID(@tableName) AND name = @indexName";
+        check.Parameters.Add("@tableName", SqlDbType.NVarChar, 255).Value = SafeTable;
+        check.Parameters.Add("@indexName", SqlDbType.NVarChar, 128).Value = indexName;
+        if (await check.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) != null)
+        {
+            return;
+        }
+
+        await using SqlCommand create = CreateCommand();
+        create.CommandText =
+            $"CREATE INDEX [{Escape(indexName)}] ON {SafeTable} ([{SyncColumns.DeletedUtc}]) " +
+            $"INCLUDE ([{SyncColumns.Snapshot}]) WHERE [{SyncColumns.IsDeleted}] = 1;";
+        await create.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+        // The new index means s_ensuredSchemas no longer describes the table
+        // fully; drop the cached entry so the next build re-verifies columns
+        // (the drift/catalog snapshot path keeps this cheap).
+        s_ensuredSchemas.TryRemove(SchemaCacheKey(), out _);
     }
 
     private async Task EnsureSourceItemIdIndexAsync(CancellationToken cancellationToken)

@@ -1,7 +1,7 @@
 # Best-effort mirror of GitHub Actions (.github/workflows/ci.yml is authoritative:
 # it additionally runs the per-assembly coverage ratchet, the SQL integration
 # job, and a Windows matrix).
-image: mcr.microsoft.com/dotnet/sdk:10.0
+image: mcr.microsoft.com/dotnet/sdk:10.0@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd
 
 stages:
   - build

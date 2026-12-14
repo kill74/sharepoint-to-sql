@@ -19,8 +19,8 @@
     <PackageVersion Include="Microsoft.Extensions.Logging" Version="10.0.16" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Console" Version="10.0.16" />
-    <PackageVersion Include="Microsoft.Extensions.Options" Version="10.0.16" />
-    <PackageVersion Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Options" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Options.DataAnnotations" Version="10.0.16" />
     <PackageVersion Include="Microsoft.Identity.Client" Version="4.84.0" />
     <PackageVersion Include="Microsoft.SharePointOnline.CSOM" Version="16.1.24908.12000" />

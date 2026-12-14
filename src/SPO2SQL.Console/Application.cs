@@ -142,7 +142,7 @@ public sealed class Application : BackgroundService
             }
             else
             {
-                LogCertificateExpiryWarning(settings);
+                await LogCertificateExpiryWarningAsync(settings).ConfigureAwait(false);
             }
 
             // Encryption policy is unconditional — it must not depend on
@@ -506,7 +506,7 @@ public sealed class Application : BackgroundService
         }
     }
 
-    private void LogCertificateExpiryWarning(SyncSettings settings)
+    private async Task LogCertificateExpiryWarningAsync(SyncSettings settings)
     {
         try
         {
@@ -517,10 +517,18 @@ public sealed class Application : BackgroundService
             DateTime expiresUtc = certificate.NotAfter.ToUniversalTime();
             if (expiresUtc < DateTime.UtcNow.AddDays(30))
             {
+                int daysRemaining = (int)(expiresUtc - DateTime.UtcNow).TotalDays;
                 _logger.LogWarning(
                     "App-only certificate expires in {DaysRemaining} day(s) on {ExpiryUtc:yyyy-MM-dd}. Rotate it before then.",
-                    (int)(expiresUtc - DateTime.UtcNow).TotalDays,
+                    daysRemaining,
                     expiresUtc);
+
+                // Expiry is a future outage, not a failed run: alert now
+                // (exit code stays 0) while there is still time to rotate.
+                await NotifyFailureAsync(
+                    exitCode: 0,
+                    $"App-only certificate expires in {daysRemaining} day(s) on {expiresUtc:yyyy-MM-dd}. Rotate it before then.",
+                    CancellationToken.None).ConfigureAwait(false);
             }
         }
         catch (Exception ex)

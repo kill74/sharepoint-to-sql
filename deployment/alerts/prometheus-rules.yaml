@@ -6,6 +6,13 @@
 # "spo2sql.checkpoint.age" into spo2sql_checkpoint_age_seconds), or alert on
 # the SQL monitoring queries in deployment/sql/monitoring-queries.sql.
 # Adjust thresholds to your sync interval (example: daily).
+# NOTE: metric names below assume the otelcol prometheus exporter's default
+# naming (dots -> underscores, counters gain _total, histograms _count/
+# _sum/_bucket). Verify against your collector's actual exposition before
+# relying on these. Per-list absence cannot be alerted on generically
+# (absent() has no labels) — Spo2SqlCheckpointStale covers it via the gauge,
+# which exists only after a list's first successful checkpoint; a
+# never-synced list is covered by consulting Metadata in SQL.
 
 groups:
   - name: spo2sql
@@ -31,6 +38,18 @@ groups:
         annotations:
           summary: "SPO2SQL list sync failed for {{ $labels.spo2sql_list }}"
           description: "A list failed to synchronize. Successful lists still commit; fix the failing list and re-run (exit code 4 = partial failure, 3 = health checks)."
+
+      # Lists skipped because another run held their lock. Mixed runs exit 0,
+      # so without this rule overlapping schedules are invisible in metrics.
+      - alert: Spo2SqlListsSkippedLockHeld
+        expr: |
+          increase(spo2sql_lists_lockheld_total[26h]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "SPO2SQL skipped list(s) already running elsewhere"
+          description: "Overlapping schedules are contending for the same lists. Align the schedule or stagger hosts (exit code 5 = whole run skipped)."
 
       - alert: Spo2SqlNoMetrics
         expr: |

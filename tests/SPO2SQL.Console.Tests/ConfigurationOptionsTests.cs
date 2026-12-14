@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using FluentAssertions;
@@ -30,7 +31,12 @@ public class ApplicationOptionsTests
         var options = new ApplicationOptions();
 
         options.Name.Should().Be("SharePoint Sync Tool");
-        options.Version.Should().Be("2.2.0");
+        // The option default is a fallback only; it must track the assembly
+        // version (single source: Directory.Build.props / release stamp).
+        string assemblyVersion = typeof(ApplicationOptions).Assembly
+            .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>()!
+            .InformationalVersion.Split('+')[0];
+        options.Version.Should().Be(assemblyVersion);
         options.Environment.Should().Be("Production");
         options.EnableMetrics.Should().BeTrue();
         options.EnableHealthChecks.Should().BeTrue();

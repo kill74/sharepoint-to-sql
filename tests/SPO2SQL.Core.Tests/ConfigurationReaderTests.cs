@@ -70,6 +70,76 @@ public sealed class ConfigurationReaderTests : IDisposable
         lists["Activities"].SharepointList.Should().Be("wolf/activities");
     }
 
+    private void WriteConfig(string xml)
+    {
+        File.WriteAllText(_configPath, xml);
+        ConfigurationReader.SetConfigPath(_configPath);
+    }
+
+    [Fact]
+    public void GetListConfigurations_DuplicateListName_Throws()
+    {
+        WriteConfig("""
+            <Configuration>
+              <ReplicationConfiguration>
+                <Lists>
+                  <List name="Activities" sharepointlist="Lists/A" />
+                  <List name="Activities" sharepointlist="Lists/B" />
+                </Lists>
+              </ReplicationConfiguration>
+            </Configuration>
+            """);
+
+        Action act = () => ConfigurationReader.GetListConfigurations();
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*Duplicate list 'Activities'*");
+    }
+
+    [Fact]
+    public void GetSelectedColumns_DuplicateGlobalSource_Throws()
+    {
+        WriteConfig("""
+            <Configuration>
+              <ReplicationConfiguration>
+                <SelectColumns>
+                  <column source="Title" />
+                  <column source="Title" />
+                </SelectColumns>
+              </ReplicationConfiguration>
+            </Configuration>
+            """);
+
+        Action act = () => ConfigurationReader.GetSelectedColumns();
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*Duplicate column mapping 'Title'*");
+    }
+
+    [Fact]
+    public void GetListConfigurations_DuplicatePerListSourceDifferentCase_Throws()
+    {
+        WriteConfig("""
+            <Configuration>
+              <ReplicationConfiguration>
+                <Lists>
+                  <List name="Activities" sharepointlist="Lists/A">
+                    <Columns>
+                      <column source="Title" />
+                      <column source="TITLE" />
+                    </Columns>
+                  </List>
+                </Lists>
+              </ReplicationConfiguration>
+            </Configuration>
+            """);
+
+        Action act = () => ConfigurationReader.GetListConfigurations();
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*Duplicate column mapping*");
+    }
+
     [Fact]
     public void GetSharePointBaseUrl_ReturnsConfiguredOverride()
     {
@@ -81,5 +151,6 @@ public sealed class ConfigurationReaderTests : IDisposable
     public void Dispose()
     {
         File.Delete(_configPath);
+        ConfigurationReader.ResetForTests();
     }
 }

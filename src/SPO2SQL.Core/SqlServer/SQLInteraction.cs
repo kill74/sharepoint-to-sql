@@ -62,6 +62,9 @@ internal sealed class SQLInteraction : IDisposable, IAsyncDisposable
     public DateTime CurrentTime { get; private set; }
 
     public bool DailyMode { get; set; }
+
+    /// <summary>Effective run mode ("Full"/"Incremental") once the read shape is known.</summary>
+    public string ModeName => !DailyMode || _readIsComplete ? "Full" : "Incremental";
     public int CommandTimeoutSeconds { get; set; } = 300;
 
     /// <summary>Rows sent to SQL Server per bulk-copy batch.</summary>
@@ -241,7 +244,13 @@ internal sealed class SQLInteraction : IDisposable, IAsyncDisposable
         if (DailyMode && tableExists && lastSync.HasValue)
         {
             Logger.Log(1, "[Build] Applying incremental filter: Modified >= " + lastSync.Value.ToString("O", CultureInfo.InvariantCulture));
-            List.IncrementalFromUtc = lastSync.Value;
+            // Safety overlap: SharePoint Modified timestamps are server-clock,
+            // the checkpoint is local-clock. If the host clock runs ahead,
+            // an item edited during the previous run could carry a Modified
+            // earlier than the persisted checkpoint and be missed forever by
+            // a bare >= watermark. Re-reading the overlap window is safe
+            // (idempotent upsert by SourceItemId).
+            List.IncrementalFromUtc = lastSync.Value.AddMinutes(-5);
             List.IncrementalToUtc = CurrentTime;
         }
 
@@ -387,6 +396,14 @@ internal sealed class SQLInteraction : IDisposable, IAsyncDisposable
             stopwatch.Stop();
             ItemsRead = itemsRead;
             Logger.LogError("[Apply] Critical failure during apply", ex);
+
+            // Lock-held on retry re-acquire is another run's work-in-progress,
+            // not this run's failure: no Failed history row (the outer layer
+            // suppresses metrics/history for lock-held lists the same way).
+            if (ex is SyncLockHeldException)
+            {
+                throw;
+            }
 
             await TryRecordSyncRunAsync(store, new SyncRunRecord(
                 runId, TableName, List.Name, mode, "Failed",

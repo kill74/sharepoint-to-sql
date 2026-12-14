@@ -144,6 +144,13 @@ internal sealed class Program
             int equals = namePart.IndexOf('=');
             string key = equals >= 0 ? namePart[..equals] : namePart;
 
+            // HostApplicationBuilderSettings explicitly supports a bare
+            // --contentroot; let it through instead of rejecting it here.
+            if (string.Equals(key, "contentroot", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             if (!key.Contains(':'))
             {
                 error = $"Unknown switch '--{key}'.";

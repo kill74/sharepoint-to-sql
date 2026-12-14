@@ -44,7 +44,10 @@ public sealed class Application : BackgroundService
         _sharePointOptions = sharePointOptions.Value;
         _sqlOptions = sqlOptions.Value;
         _alertNotifier = new AlertNotifier(
-            new HttpClient { Timeout = Timeout.InfiniteTimeSpan },
+            new HttpClient(
+                new HttpClientHandler { AllowAutoRedirect = false },
+                disposeHandler: true)
+            { Timeout = Timeout.InfiniteTimeSpan },
             _appOptions.AlertWebhookUrl,
             loggerFactory.CreateLogger<AlertNotifier>());
     }
@@ -155,9 +158,14 @@ public sealed class Application : BackgroundService
                     _appOptions.ShutdownTimeoutSeconds);
             }
 
+            // One SPOUser for health checks, validation and the sync itself:
+            // its token cache (and certificate parse) is shared across all
+            // three phases instead of paying an Entra POST per phase.
+            using var spoUser = SPOUserFactory.Create(settings);
+
             if (_appOptions.EnableHealthChecks)
             {
-                await PerformHealthChecksAsync(settings, stoppingToken).ConfigureAwait(false);
+                await PerformHealthChecksAsync(settings, spoUser, stoppingToken).ConfigureAwait(false);
             }
 
             if (_logger.IsEnabled(LogLevel.Information))
@@ -171,7 +179,7 @@ public sealed class Application : BackgroundService
 
             if (_appOptions.ValidateOnly)
             {
-                await ValidateConfiguredListsAsync(settings, stoppingToken).ConfigureAwait(false);
+                await ValidateConfiguredListsAsync(settings, spoUser, stoppingToken).ConfigureAwait(false);
                 _completed = true;
                 _logger.LogInformation("Validation-only mode completed successfully; no data was synchronized.");
                 return;
@@ -190,6 +198,7 @@ public sealed class Application : BackgroundService
                     daily: _appOptions.DailyMode,
                     listFilter: _appOptions.ListFilter,
                     progress: terminalProgress,
+                    sharedUser: spoUser,
                     cancellationToken: stoppingToken).ConfigureAwait(false);
             }
             finally
@@ -341,9 +350,7 @@ public sealed class Application : BackgroundService
     }
 
     internal static bool MatchesListFilter(XmlConfig.ListConfiguration list, string? listFilter) =>
-        string.IsNullOrWhiteSpace(listFilter) ||
-        string.Equals(list.Name, listFilter, StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(list.SharepointList.Trim('/'), listFilter.Trim('/'), StringComparison.OrdinalIgnoreCase);
+        XmlConfig.ConfigurationReader.MatchesListFilter(list, listFilter);
 
     private void LogConfigurationSummary()
     {
@@ -531,9 +538,8 @@ public sealed class Application : BackgroundService
         }
     }
 
-    private async Task ValidateConfiguredListsAsync(SyncSettings settings, CancellationToken cancellationToken)
+    private async Task ValidateConfiguredListsAsync(SyncSettings settings, SPOUser spoUser, CancellationToken cancellationToken)
     {
-        using var spoUser = SPOUserFactory.Create(settings);
 
         var configurations = XmlConfig.ConfigurationReader.GetListConfigurations() ?? [];
         var failures = new List<string>();
@@ -600,13 +606,12 @@ public sealed class Application : BackgroundService
         }
     }
 
-    private async Task PerformHealthChecksAsync(SyncSettings settings, CancellationToken cancellationToken)
+    private async Task PerformHealthChecksAsync(SyncSettings settings, SPOUser spoUser, CancellationToken cancellationToken)
     {
         _logger.LogInformation("Performing startup health checks...");
 
         try
         {
-            using var spoUser = SPOUserFactory.Create(settings);
             var checker = new HealthChecker
             {
                 TimeoutSeconds = settings.SharePointTimeoutSeconds,

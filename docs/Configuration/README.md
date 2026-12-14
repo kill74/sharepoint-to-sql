@@ -139,7 +139,7 @@ var service = new MyService(mockOptions);
 
 ## See Also
 
-- [Application.cs](../../src/SPO2SQL.Console/Application.cs) - Demonstrates IOptions\<T> patterns
-- [Program.cs](../../src/SPO2SQL.Console/Program.cs) - Configuration registration
-- [appsettings.json](../../src/SPO2SQL.Console/appsettings.json) - Configuration values
+- [Application.cs](https://github.com/kill74/sharepoint-to-sql/blob/master/src/SPO2SQL.Console/Application.cs) - Demonstrates IOptions\<T> patterns
+- [Program.cs](https://github.com/kill74/sharepoint-to-sql/blob/master/src/SPO2SQL.Console/Program.cs) - Configuration registration
+- [appsettings.json](https://github.com/kill74/sharepoint-to-sql/blob/master/src/SPO2SQL.Console/appsettings.json) - Configuration values
 - [MIGRATION_GUIDE.md](./MIGRATION_GUIDE.md) - XML to IOptions migration guide

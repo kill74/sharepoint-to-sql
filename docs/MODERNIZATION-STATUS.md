@@ -11,7 +11,7 @@ and no longer describe the codebase.
 | Original phase | Outcome |
 | --- | --- |
 | Foundation & infrastructure | Completed: .NET 10 host, DI, options, multi-source configuration |
-| Core services modernization | Completed: async SharePoint/SQL/DQ pipeline, cancellation, paging |
+| Core services modernization | Completed: async SharePoint/SQL pipeline, cancellation, paging |
 | Modern C# features | Completed: records, pattern matching, file-scoped namespaces, nullable enabled |
 | Architecture | Completed: `SyncSettings`, credential chain, health checks, retry policy |
 | Security | Completed: app-only certificate authentication, encrypted connection enforcement |

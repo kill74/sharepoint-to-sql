@@ -13,6 +13,14 @@ SPO2SQL_SharePoint__CertificatePassword=
 SPO2SQL_Sql__ConnectionString=Server=sql01;Database=SPO2SQL;Encrypt=true;TrustServerCertificate=false;Integrated Security=true;
 
 # Optional tuning (defaults shown)
+#SPO2SQL_Application__LogLevel=Information
+#SPO2SQL_Application__EnableHealthChecks=true
+#SPO2SQL_SharePoint__Username=        # legacy only; requires AllowLegacyAuthentication=true below
+#SPO2SQL_SharePoint__Password=
+#SPO2SQL_SharePoint__InitialRetryDelayMs=1000
+#SPO2SQL_Sql__CommandTimeoutSeconds=300
+#SPO2SQL_Sql__BatchSize=500
+#SPO2SQL_Sql__EnforceEncryption=true
 #SPO2SQL_Application__DailyMode=true
 #SPO2SQL_Application__MaxParallelLists=8
 #SPO2SQL_Sql__SharePointPageSize=500

@@ -21,13 +21,56 @@ internal sealed class SyncPartialFailureException(string message, int failedList
     public int TotalLists { get; } = totalLists;
 }
 
+/// <summary>
+/// Thread-safe counting of in-flight/finished lists for progress snapshots.
+/// Extracted from the parallel orchestration so start/finish counting is
+/// unit-testable without SharePoint or SQL.
+/// </summary>
+internal sealed class SyncProgressTracker(int totalLists)
+{
+    private readonly ConcurrentDictionary<string, byte> _active = new(StringComparer.OrdinalIgnoreCase);
+    private int _finished;
+
+    public int TotalLists { get; } = totalLists;
+
+    public void StartList(string name) => _active.TryAdd(name, 0);
+
+    public SyncProgress FinishList(string name)
+    {
+        _active.TryRemove(name, out _);
+        Interlocked.Increment(ref _finished);
+        return Snapshot();
+    }
+
+    public SyncProgress Snapshot() => new(
+        Volatile.Read(ref _finished),
+        TotalLists,
+        _active.Keys.FirstOrDefault());
+}
+
 internal sealed class RefreshSQLLists
 {
+    /// <summary>
+    /// Pure run-outcome decision: "partial" when any list failed, otherwise
+    /// "already-running" only when lock-held lists are the ONLY outcome
+    /// (nothing succeeded — exit 5's contract), else null (success).
+    /// </summary>
+    internal static string? ResolveOutcome(int failedLists, int succeededLists, int lockHeldLists)
+    {
+        if (failedLists > 0)
+        {
+            return "partial";
+        }
+
+        return lockHeldLists > 0 && succeededLists == 0 ? "already-running" : null;
+    }
+
     public static async Task SPOtoSQLUpdateAsync(
         SyncSettings settings,
         bool daily,
         string? listFilter = null,
         IProgress<SyncProgress>? progress = null,
+        SPOUser? sharedUser = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(settings);
@@ -37,14 +80,15 @@ internal sealed class RefreshSQLLists
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            using var user = SPOUserFactory.Create(settings);
+            // Shared user (host-owned, e.g. health checks already warmed its
+            // token cache) is borrowed, not disposed here.
+            using var userScope = sharedUser is null ? SPOUserFactory.Create(settings) : null;
+            SPOUser user = userScope ?? sharedUser!;
 
             var listConfigs = ConfigurationReader.GetListConfigurations();
             var activeLists = listConfigs?
                 .Where(kvp => !kvp.Value.Ignore &&
-                    (string.IsNullOrWhiteSpace(listFilter) ||
-                     string.Equals(kvp.Key, listFilter, StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(kvp.Value.SharepointList.Trim('/'), listFilter.Trim('/'), StringComparison.OrdinalIgnoreCase)))
+                    ConfigurationReader.MatchesListFilter(kvp.Value, listFilter))
                 .ToArray() ?? [];
 
             if (listFilter != null && string.IsNullOrWhiteSpace(listFilter))
@@ -61,14 +105,21 @@ internal sealed class RefreshSQLLists
 
             int failedLists = 0;
             int lockHeldLists = 0;
-            int finishedLists = 0;
-            var activeListNames = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
+            var tracker = new SyncProgressTracker(activeLists.Length);
 
-            void ReportProgress() =>
-                progress?.Report(new SyncProgress(
-                    Volatile.Read(ref finishedLists),
-                    activeLists.Length,
-                    activeListNames.Keys.FirstOrDefault()));
+            // Progress is cosmetic: a broken terminal sink must never abort
+            // or mask a sync (best-effort, like the alert webhook).
+            void ReportProgress(SyncProgress snapshot)
+            {
+                try
+                {
+                    progress?.Report(snapshot);
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogWarning($"Progress reporting failed (continuing sync): {ex.Message}");
+                }
+            }
 
             await Parallel.ForEachAsync(
                 activeLists,
@@ -82,8 +133,8 @@ internal sealed class RefreshSQLLists
                     var listName = kvp.Key;
                     string ctxURL = kvp.Value.SharepointList;
                     Logger.Log(1, $"SPOtoSQLUpdate: Processing list: {listName} with URL: {ctxURL}");
-                    activeListNames.TryAdd(listName, 0);
-                    ReportProgress();
+                    tracker.StartList(listName);
+                    ReportProgress(tracker.Snapshot());
 
                     try
                     {
@@ -110,9 +161,7 @@ internal sealed class RefreshSQLLists
                     }
                     finally
                     {
-                        activeListNames.TryRemove(listName, out _);
-                        Interlocked.Increment(ref finishedLists);
-                        ReportProgress();
+                        ReportProgress(tracker.FinishList(listName));
                     }
                 }).ConfigureAwait(false);
 
@@ -127,19 +176,25 @@ internal sealed class RefreshSQLLists
             Logger.LogInformation(
                 $"Sync summary: {succeededLists}/{activeLists.Length} list(s) succeeded, {failedLists} failed, {lockHeldLists} already running (skipped).");
 
-            if (failedLists > 0)
+            if (ResolveOutcome(failedLists, succeededLists, lockHeldLists) is string outcome)
             {
-                throw new SyncPartialFailureException(
-                    $"Synchronization failed for {failedLists} of {activeLists.Length} configured list(s).",
-                    failedLists,
-                    activeLists.Length);
+                if (outcome == "partial")
+                {
+                    throw new SyncPartialFailureException(
+                        $"Synchronization failed for {failedLists} of {activeLists.Length} configured list(s).",
+                        failedLists,
+                        activeLists.Length);
+                }
+
+                throw new SyncLockHeldException(
+                    $"{lockHeldLists} of {activeLists.Length} configured list(s) are already being " +
+                    "synchronized by another run; this invocation did no work for them.");
             }
 
             if (lockHeldLists > 0)
             {
-                throw new SyncLockHeldException(
-                    $"{lockHeldLists} of {activeLists.Length} configured list(s) are already being " +
-                    "synchronized by another run; this invocation did no work for them.");
+                Logger.LogWarning(
+                    $"{lockHeldLists} list(s) were already running elsewhere and were skipped; the rest succeeded.");
             }
         }
         catch (OperationCanceledException)
@@ -170,6 +225,7 @@ internal sealed class RefreshSQLLists
 
         var statistics = new OperationStatistics { StartTime = DateTime.UtcNow };
         bool applyStarted = false;
+        SQLInteraction? sqlInteraction = null;
 
         try
         {
@@ -187,7 +243,7 @@ internal sealed class RefreshSQLLists
                 InitialRetryDelayMs = settings.InitialRetryDelayMs
             };
 
-            await using var sqlInteraction = new SQLInteraction
+            sqlInteraction = new SQLInteraction
             {
                 List = spoList,
                 DailyMode = daily,
@@ -202,6 +258,7 @@ internal sealed class RefreshSQLLists
                 InitialRetryDelayMs = settings.InitialRetryDelayMs,
                 CancellationToken = cancellationToken
             };
+            await using var sqlInteractionScope = sqlInteraction;
 
             // Backstop retry for connection/schema/context setup in BuildAsync.
             // SharePoint page reads already retry per page (SPOList) and the SQL
@@ -235,7 +292,7 @@ internal sealed class RefreshSQLLists
             if (settings.EnableMetrics)
             {
                 Logger.LogInformation($"[Metrics] List '{listName}': {statistics}");
-                SyncMetrics.Record(statistics, listName, daily);
+                SyncMetrics.Record(statistics, listName, sqlInteraction.ModeName == "Incremental");
             }
 
             Logger.Log(2, $"RefreshListsSQL: Update for list '{listName}' completed.");
@@ -259,9 +316,15 @@ internal sealed class RefreshSQLLists
             // run's failures: no failure metric and no SyncRuns row.
             bool lockHeld = ex is SyncLockHeldException;
 
+            // Failure metrics reflect what was actually read before failing,
+            // and the effective mode (a first-ever daily run is a full read).
+            statistics.TotalItemsProcessed = sqlInteraction?.ItemsRead ?? 0;
+            statistics.FailedUpdates = statistics.TotalItemsProcessed;
+            string effectiveMode = sqlInteraction?.ModeName ?? (daily ? "Incremental" : "Full");
+
             if (!lockHeld && settings.EnableMetrics)
             {
-                SyncMetrics.RecordFailure(statistics, listName, daily);
+                SyncMetrics.RecordFailure(statistics, listName, effectiveMode == "Incremental");
             }
 
             // Apply failures already write their own SyncRuns row inside
@@ -270,7 +333,7 @@ internal sealed class RefreshSQLLists
             if (!applyStarted && !lockHeld)
             {
                 statistics.EndTime = DateTime.UtcNow;
-                await TryRecordBuildFailureAsync(settings, listName, daily, statistics, ex, cancellationToken)
+                await TryRecordBuildFailureAsync(settings, listName, effectiveMode, statistics, ex, cancellationToken)
                     .ConfigureAwait(false);
             }
 
@@ -295,9 +358,12 @@ internal sealed class RefreshSQLLists
                 Logger.LogInformation($"[Retention] Purged {purged} expired SyncRuns history row(s).");
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException ex)
         {
-            throw;
+            // All lists already committed and were recorded; a cancellation
+            // landing here must not flip the run's exit code.
+            Logger.LogWarning(
+                "[Retention] SyncRuns history purge was cancelled (sync data unaffected): " + ex.Message);
         }
         catch (Exception ex)
         {
@@ -308,7 +374,7 @@ internal sealed class RefreshSQLLists
     private static async Task TryRecordBuildFailureAsync(
         SyncSettings settings,
         string listName,
-        bool daily,
+        string mode,
         OperationStatistics statistics,
         Exception error,
         CancellationToken cancellationToken)
@@ -332,7 +398,7 @@ internal sealed class RefreshSQLLists
                     Guid.NewGuid(),
                     store.TableName,
                     listName,
-                    daily ? "Incremental" : "Full",
+                    mode,
                     "Failed",
                     0, 0, 0, 0,
                     statistics.StartTime,

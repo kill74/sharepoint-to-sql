@@ -26,6 +26,24 @@ public static class ConfigurationReader
     private static Dictionary<string, ColumnMapping>? _globalSelectedColumnsCache;
     private static bool _globalSelectedColumnsCached;
 
+    /// <summary>Restores default static state. Test hygiene only (statics would
+    /// otherwise leak path/override between tests in the same process).</summary>
+    internal static void ResetForTests()
+    {
+        lock (Lock)
+        {
+            _configPath = "SPO_to_SQL_config.xml";
+            _sharePointBaseUrlOverride = null;
+            _xmlDoc = null;
+            _listConfigurationsCache = null;
+            _listConfigurationsCached = false;
+            _ignoredColumnsCache = null;
+            _ignoredColumnsCached = false;
+            _globalSelectedColumnsCache = null;
+            _globalSelectedColumnsCached = false;
+        }
+    }
+
     public static void SetConfigPath(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -379,6 +397,17 @@ public static class ConfigurationReader
     /// Called at startup so a broken XML file is a configuration error
     /// (exit 2), never a mid-run surprise.
     /// </summary>
+    /// <summary>
+    /// Whether a list matches an optional single-list filter (by list name or
+    /// site-relative SharePoint path, case-insensitive). Null/whitespace
+    /// filters match every list; callers that accept user input validate
+    /// emptiness separately (an explicit empty filter must not widen to all).
+    /// </summary>
+    public static bool MatchesListFilter(ListConfiguration list, string? listFilter) =>
+        string.IsNullOrWhiteSpace(listFilter) ||
+        string.Equals(list.Name, listFilter, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(list.SharepointList.Trim('/'), listFilter.Trim('/'), StringComparison.OrdinalIgnoreCase);
+
     public static IReadOnlyList<string> ValidateListConfigurations(
         IReadOnlyDictionary<string, ListConfiguration> configurations)
     {

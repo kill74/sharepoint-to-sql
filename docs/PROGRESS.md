@@ -10,7 +10,7 @@ removed from the repository after the production-readiness hardening pass.
 | Host, dependency injection, options validation | Done |
 | Structured logging bridged from the Core library | Done |
 | SharePoint paging and cancellation | Done |
-| Transaction scoped to the write phase | Done |
+| Per-list transaction (data + checkpoint commit together) | Done |
 | UTC watermark for incremental syncs | Done |
 | Unified `SyncSettings` passed to the sync layer | Done |
 | App-only authentication with certificate | Done |
@@ -27,7 +27,7 @@ removed from the repository after the production-readiness hardening pass.
 ```bash
 dotnet restore SPO2SQL.sln
 dotnet build SPO2SQL.sln --no-restore -warnaserror
-dotnet test SPO2SQL.sln --no-build --no-restore
+dotnet test SPO2SQL.sln --no-build --no-restore --filter "FullyQualifiedName!~IntegrationTests&FullyQualifiedName!~LiveTests"
 dotnet format SPO2SQL.sln --verify-no-changes --no-restore
 ```
 

@@ -4,6 +4,60 @@ using Xunit;
 
 namespace SPO2SQL.Console.Tests;
 
+public class TerminalProgressWriterTests
+{
+    [Fact]
+    public void Report_WritesLineAndPadsWhenShrinking()
+    {
+        var writer = new StringWriter();
+        var progress = new TerminalProgress(writer);
+
+        progress.Report(new SyncProgress(11, 12, "AveryLongListName"));
+        int afterFirst = writer.ToString().Length;
+        progress.Report(new SyncProgress(12, 12, null));
+        progress.Complete();
+
+        string output = writer.ToString();
+        output.Should().Contain("Syncing AveryLongListName…");
+        output.Should().Contain("(11/12 lists)");
+        output.Should().Contain("(12/12 lists)");
+        // Second (shorter) line padded with spaces, then cleared on Complete.
+        output.Should().Contain(new string(' ', 5));
+        output.Length.Should().BeGreaterThan(afterFirst);
+    }
+
+    [Fact]
+    public void Report_AfterDispose_IsNoOp()
+    {
+        var writer = new StringWriter();
+        var progress = new TerminalProgress(writer);
+        progress.Report(new SyncProgress(0, 2, "Invoices"));
+        progress.Dispose();
+        int lengthAfterDispose = writer.ToString().Length;
+
+        progress.Report(new SyncProgress(1, 2, "Invoices"));
+
+        writer.ToString().Length.Should().Be(lengthAfterDispose);
+    }
+
+    [Fact]
+    public void Report_WithThrowingWriter_DoesNotThrow()
+    {
+        var progress = new TerminalProgress(new ThrowingWriter());
+
+        Action act = () => progress.Report(new SyncProgress(0, 1, "Invoices"));
+
+        act.Should().NotThrow();
+    }
+
+    private sealed class ThrowingWriter : TextWriter
+    {
+        public override System.Text.Encoding Encoding => System.Text.Encoding.UTF8;
+
+        public override void Write(string? value) => throw new IOException("terminal gone");
+    }
+}
+
 public class TerminalProgressTests
 {
     [Fact]

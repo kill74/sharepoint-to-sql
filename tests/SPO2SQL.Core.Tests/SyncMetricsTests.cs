@@ -1,4 +1,5 @@
 using System.Diagnostics.Metrics;
+using System.Reflection;
 using FluentAssertions;
 using SPO2SQL.SharePoint;
 using SPO2SQL.Telemetry;
@@ -8,6 +9,16 @@ namespace SPO2SQL.Core.Tests;
 
 public class SyncMetricsTests
 {
+    [Fact]
+    public void Version_MatchesAssemblyInformationalVersion()
+    {
+        string expected = typeof(SyncMetrics).Assembly
+            .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>()!
+            .InformationalVersion.Split('+')[0];
+
+        SyncMetrics.Version.Should().Be(expected);
+    }
+
     [Fact]
     public void Record_EmitsPerListCountersAndDuration()
     {

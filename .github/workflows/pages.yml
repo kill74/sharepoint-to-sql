@@ -43,6 +43,7 @@ jobs:
             case "$target" in
               http://*|https://*|'#'*|mailto:*) continue ;;
               data:*) continue ;;
+              /*|*..*) echo "Index link escapes docs/: $target"; exit 1 ;;
             esac
             rel="${target%%#*}"
             path="docs/$rel"
@@ -55,6 +56,31 @@ jobs:
             fi
             echo "OK: $target"
           done < /tmp/spo2sql-doc-links.txt
+
+          # Every relative Markdown link in docs/**/*.md must resolve to an
+          # existing file (or a directory with a README.md), relative to the
+          # linking file. External/anchor-only links are skipped.
+          find docs -name '*.md' -print0 | sort -z | while IFS= read -r -d '' md; do
+            dir=$(dirname "$md")
+            grep -oE '\]\([^)]+\)' "$md" 2>/dev/null | sed -E 's/^\]\(//; s/\)$//' > /tmp/spo2sql-md-links.txt || true
+            while IFS= read -r target; do
+              case "$target" in
+                http://*|https://*|'#'*|mailto:*|"") continue ;;
+              esac
+              rel="${target%%#*}"
+              [ -z "$rel" ] && continue
+              case "$rel" in
+                /*) echo "Absolute Markdown link in $md: $target"; exit 1 ;;
+              esac
+              resolved="$dir/$rel"
+              if [ -d "$resolved" ]; then
+                test -f "$resolved/README.md" || { echo "Missing README.md for link in $md: $target"; exit 1; }
+              else
+                test -e "$resolved" || { echo "Missing Markdown link target in $md: $target"; exit 1; }
+              fi
+              echo "OK($md): $target"
+            done < /tmp/spo2sql-md-links.txt
+          done
 
   deploy:
     name: Deploy to GitHub Pages

@@ -1,8 +1,9 @@
 name: Live SharePoint smoke tests
 
 # Weekly opt-in live-tenant smoke run (tests/SPO2SQL.LiveTests). Disabled
-# unless the repository variable SPO2SQL_LIVE_ENABLED == 'true' AND the
-# SPO2SQL_LIVE_SP_* secrets below are configured. Never runs on PRs (fork PRs
+# unless the repository variable SPO2SQL_LIVE_ENABLED == 'true'; when enabled
+# but secrets are missing the job fails loudly (by design — never a silent
+# pass). Never runs on PRs (fork PRs
 # must not get access to tenant credentials) and never touches production
 # data: the tests only read list metadata + the first page of one list.
 
@@ -29,7 +30,7 @@ jobs:
       - name: Setup .NET 10.0
         uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version-file: global.json
 
       - name: Materialize app-only certificate from secret
         env:

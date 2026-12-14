@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using OpenTelemetry;
 using OpenTelemetry.Metrics;
@@ -13,63 +14,229 @@ internal sealed class Program
     {
         if (HasFlag(args, "--setup-secrets"))
         {
-            return CredentialSetup.Run();
+            try
+            {
+                return CredentialSetup.Run();
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"ERROR: credential setup failed: {ex.Message}");
+                return SyncExitCode.GenericFailure;
+            }
         }
 
         args = NormalizeArgs(args);
 
         if (!TryValidateSwitches(args, out string? switchError))
         {
-            Console.ForegroundColor = ConsoleColor.Red;
-            Console.WriteLine($"ERROR: {switchError}");
-            Console.WriteLine("Supported switches: --setup-secrets, --validate-only, --list=<name>, " +
-                              "and --Section:Key=value configuration overrides.");
-            Console.ResetColor();
+            Console.Error.WriteLine($"ERROR: {switchError}");
+            Console.Error.WriteLine("Supported switches: --setup-secrets, --validate-only, --list=<name>, " +
+                              "--contentroot=<path>, and --Section:Key=value configuration overrides.");
+            await NotifyProgramFailureAsync(args, SyncExitCode.ConfigurationFailure, switchError ?? "Invalid switch.")
+                .ConfigureAwait(false);
             return SyncExitCode.ConfigurationFailure;
         }
 
+        SyncExitCode? exitCode = null;
+        string? webhookUrl = ResolveWebhookUrl(args);
+
         try
         {
+            ValidateEnvironmentKeys();
             var builder = CreateBuilder(args);
+            webhookUrl ??= builder.Configuration.GetValue<string>("Application:AlertWebhookUrl");
             var host = builder.Build();
 
             // RunAsync disposes the host when it completes, so resolve the outcome first.
-            var exitCode = host.Services.GetRequiredService<SyncExitCode>();
+            exitCode = host.Services.GetRequiredService<SyncExitCode>();
 
             await host.RunAsync();
 
             return exitCode.Value;
         }
+        catch (FormatException ex)
+        {
+            // Malformed configuration files (e.g. invalid JSON) surface as
+            // FormatException from the configuration loaders.
+            await NotifyProgramFailureAsync(args, SyncExitCode.ConfigurationFailure, ex.Message, webhookUrl)
+                .ConfigureAwait(false);
+            Console.Error.WriteLine($"Configuration validation failed: {ex.Message}");
+            return SyncExitCode.ConfigurationFailure;
+        }
         catch (InvalidOperationException ex) when (
             ex.Message.Contains("Failed to bind", StringComparison.OrdinalIgnoreCase) ||
-            ex.Message.Contains("Failed to convert", StringComparison.OrdinalIgnoreCase))
+            ex.Message.Contains("Failed to convert", StringComparison.OrdinalIgnoreCase) ||
+            ex.Message.Contains("Unknown configuration key", StringComparison.OrdinalIgnoreCase))
         {
             // Configuration binder conversion failures are configuration
             // errors (exit 2), not generic host failures with stack traces.
-            Console.ForegroundColor = ConsoleColor.Red;
-            Console.WriteLine($"Configuration validation failed: {ex.Message}");
-            Console.ResetColor();
+            await NotifyProgramFailureAsync(args, SyncExitCode.ConfigurationFailure, ex.Message, webhookUrl)
+                .ConfigureAwait(false);
+            Console.Error.WriteLine($"Configuration validation failed: {ex.Message}");
             return SyncExitCode.ConfigurationFailure;
         }
         catch (OptionsValidationException ex)
         {
-            Console.ForegroundColor = ConsoleColor.Red;
-            Console.WriteLine("Configuration validation failed:");
+            await NotifyProgramFailureAsync(args, SyncExitCode.ConfigurationFailure, string.Join("; ", ex.Failures), webhookUrl)
+                .ConfigureAwait(false);
+            Console.Error.WriteLine("Configuration validation failed:");
             foreach (var failure in ex.Failures)
             {
-                Console.WriteLine($"  - {failure}");
+                Console.Error.WriteLine($"  - {failure}");
             }
-            Console.ResetColor();
+
+            return SyncExitCode.ConfigurationFailure;
+        }
+        catch (Exception ex) when (
+            ex.Message.Contains("Failed to load configuration", StringComparison.OrdinalIgnoreCase))
+        {
+            // Configuration file load failures (malformed JSON etc.) are
+            // configuration errors (exit 2), whatever the wrapper type.
+            await NotifyProgramFailureAsync(args, SyncExitCode.ConfigurationFailure, ex.Message, webhookUrl)
+                .ConfigureAwait(false);
+            Console.Error.WriteLine($"Configuration validation failed: {ex.Message}");
             return SyncExitCode.ConfigurationFailure;
         }
         catch (Exception ex)
         {
-            Console.ForegroundColor = ConsoleColor.Red;
-            Console.WriteLine($"Fatal error: {ex.Message}");
-            Console.WriteLine(ex.StackTrace);
-            Console.ResetColor();
-            return 1;
+            // Preserve a more specific first-wins code (2/3/4/5) already
+            // recorded by Application if shutdown/logging itself threw.
+            int code = exitCode is { Value: > 0 } ? exitCode.Value : SyncExitCode.GenericFailure;
+            await NotifyProgramFailureAsync(args, code, ex.Message, webhookUrl).ConfigureAwait(false);
+            Console.Error.WriteLine($"Fatal error: {ex.Message}");
+            Console.Error.WriteLine(ex.StackTrace);
+            return code;
         }
+    }
+
+    /// <summary>
+    /// Best-effort failure webhook for failures that happen before the
+    /// Application service exists (switch/binder/options errors). The URL is
+    /// resolved from CLI args or the SPO2SQL_-prefixed environment variable
+    /// (or the built configuration when available). Never throws.
+    /// </summary>
+    private static async Task NotifyProgramFailureAsync(
+        string[] args, int exitCode, string message, string? webhookUrl = null)
+    {
+        string? url = webhookUrl ?? ResolveWebhookUrl(args);
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return;
+        }
+
+        using var notifier = new AlertNotifier(
+            new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }, disposeHandler: true)
+            {
+                Timeout = Timeout.InfiniteTimeSpan
+            },
+            url,
+            NullLogger<AlertNotifier>.Instance);
+        await notifier.NotifyFailureAsync(exitCode, "SPO2SQL", message, CancellationToken.None)
+            .ConfigureAwait(false);
+    }
+
+    private static string? ResolveWebhookUrl(string[] args)
+    {
+        string? fromEnv = Environment.GetEnvironmentVariable("SPO2SQL_Application__AlertWebhookUrl");
+        if (!string.IsNullOrWhiteSpace(fromEnv))
+        {
+            return fromEnv;
+        }
+
+        foreach (string arg in args)
+        {
+            if (arg.StartsWith("--Application:AlertWebhookUrl=", StringComparison.OrdinalIgnoreCase))
+            {
+                return arg["--Application:AlertWebhookUrl=".Length..];
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Rejects SPO2SQL_-prefixed environment variables whose section/key is
+    /// not a known option. Unknown keys are otherwise silently inert — a
+    /// typo would run with defaults (wrong mode/batch) and exit 0.
+    /// </summary>
+    private static void ValidateEnvironmentKeys()
+    {
+        var failures = new List<string>();
+        foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
+        {
+            if (entry.Key is not string key ||
+                !key.StartsWith("SPO2SQL_", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            string remainder = key["SPO2SQL_".Length..];
+            string[] parts = remainder.Split("__", StringSplitOptions.None);
+            if (parts.Length < 2)
+            {
+                continue; // single-segment names are not option bindings
+            }
+
+            string section = parts[0];
+            string optionKey = string.Join(':', parts.Skip(1));
+            if (!IsKnownConfigKey(section, optionKey, out string displayKey))
+            {
+                failures.Add($"Unknown configuration key '{displayKey}' (from environment variable '{key}').");
+            }
+        }
+
+        if (failures.Count > 0)
+        {
+            throw new OptionsValidationException("Environment", typeof(Program), failures);
+        }
+    }
+
+    /// <summary>Rejects unknown keys in the Application/SharePoint/Sql configuration sections.</summary>
+    private static void ValidateKnownConfigurationKeys(Microsoft.Extensions.Configuration.ConfigurationManager configuration)
+    {
+        var failures = new List<string>();
+        foreach (string sectionName in new[]
+                 {
+                     ApplicationOptions.SectionName,
+                     SharePointOptions.SectionName,
+                     SqlOptions.SectionName
+                 })
+        {
+            foreach (var child in configuration.GetSection(sectionName).GetChildren())
+            {
+                if (!IsKnownConfigKey(sectionName, child.Key, out string displayKey) ||
+                    child.GetChildren().Any())
+                {
+                    failures.Add($"Unknown configuration key '{displayKey}'.");
+                }
+            }
+        }
+
+        if (failures.Count > 0)
+        {
+            throw new OptionsValidationException("Configuration", typeof(Program), failures);
+        }
+    }
+
+    private static readonly Dictionary<string, HashSet<string>> s_knownOptionKeys = BuildKnownOptionKeys();
+
+    private static Dictionary<string, HashSet<string>> BuildKnownOptionKeys()
+    {
+        static HashSet<string> PropertyNames(Type type) =>
+            new(type.GetProperties().Select(property => property.Name), StringComparer.OrdinalIgnoreCase);
+
+        return new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            [ApplicationOptions.SectionName] = PropertyNames(typeof(ApplicationOptions)),
+            [SharePointOptions.SectionName] = PropertyNames(typeof(SharePointOptions)),
+            [SqlOptions.SectionName] = PropertyNames(typeof(SqlOptions))
+        };
+    }
+
+    internal static bool IsKnownConfigKey(string section, string key, out string displayKey)
+    {
+        displayKey = $"{section}:{key}";
+        return s_knownOptionKeys.TryGetValue(section, out HashSet<string>? keys) && keys.Contains(key);
     }
 
     // --validate-only is sugar for the Application:ValidateOnly option, which
@@ -91,9 +258,31 @@ internal sealed class Program
 
             if (a.StartsWith("--validate-only=", StringComparison.OrdinalIgnoreCase))
             {
-                normalized.Add(a.EndsWith("=false", StringComparison.OrdinalIgnoreCase)
-                    ? "--Application:ValidateOnly=false"
-                    : "--Application:ValidateOnly=true");
+                string value = a["--validate-only=".Length..];
+                if (string.Equals(value, "true", StringComparison.OrdinalIgnoreCase))
+                {
+                    normalized.Add("--Application:ValidateOnly=true");
+                }
+                else if (string.Equals(value, "false", StringComparison.OrdinalIgnoreCase))
+                {
+                    normalized.Add("--Application:ValidateOnly=false");
+                }
+                else
+                {
+                    // Kept verbatim so TryValidateSwitches rejects it
+                    // (fail closed instead of coercing garbage to true).
+                    normalized.Add(a);
+                }
+
+                continue;
+            }
+
+            // --setup-secrets was already handled (HasFlag) before
+            // normalization; any token reaching here (e.g. =false) is inert
+            // and dropped rather than rejected as an unknown switch.
+            if (string.Equals(a, "--setup-secrets", StringComparison.OrdinalIgnoreCase) ||
+                a.StartsWith("--setup-secrets=", StringComparison.OrdinalIgnoreCase))
+            {
                 continue;
             }
 
@@ -131,23 +320,35 @@ internal sealed class Program
     // Fail closed on unknown switches instead of letting the permissive
     // command-line configuration provider silently absorb them as inert keys
     // (e.g. a mistyped --validate-only must never fall through to a real sync).
-    private static bool TryValidateSwitches(string[] args, out string? error)
+    internal static bool TryValidateSwitches(string[] args, out string? error)
     {
+        var seenSafetyValues = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        bool expectValue = false;
+
         foreach (string arg in args)
         {
+            if (expectValue)
+            {
+                // Value of the preceding valueless switch (--Key value form).
+                expectValue = false;
+                continue;
+            }
+
             if (!arg.StartsWith("--", StringComparison.Ordinal) || arg.Length <= 2)
             {
-                continue;
+                error = $"Unexpected argument '{arg}'. Switches must use '--' (e.g. --validate-only).";
+                return false;
             }
 
             string namePart = arg[2..];
             int equals = namePart.IndexOf('=');
             string key = equals >= 0 ? namePart[..equals] : namePart;
 
-            // HostApplicationBuilderSettings explicitly supports a bare
-            // --contentroot; let it through instead of rejecting it here.
-            if (string.Equals(key, "contentroot", StringComparison.OrdinalIgnoreCase))
+            // HostApplicationBuilderSettings-supported bare switches.
+            if (string.Equals(key, "contentroot", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(key, "environment", StringComparison.OrdinalIgnoreCase))
             {
+                expectValue = equals < 0;
                 continue;
             }
 
@@ -155,6 +356,35 @@ internal sealed class Program
             {
                 error = $"Unknown switch '--{key}'.";
                 return false;
+            }
+
+            string[] parts = key.Split(':');
+            string displayKey = key;
+            bool known = parts.Length == 2 && IsKnownConfigKey(parts[0], parts[1], out displayKey);
+            if (!known)
+            {
+                error = $"Unknown configuration key '{displayKey}'.";
+                return false;
+            }
+
+            expectValue = equals < 0;
+
+            // Conflicting duplicate safety switches (last-wins in the binder)
+            // are an operator error: fail closed instead of silently picking
+            // one (e.g. --validate-only plus =false must never become a sync).
+            if (string.Equals(parts[0], ApplicationOptions.SectionName, StringComparison.OrdinalIgnoreCase) &&
+                (string.Equals(parts[1], nameof(ApplicationOptions.ValidateOnly), StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(parts[1], nameof(ApplicationOptions.ListFilter), StringComparison.OrdinalIgnoreCase)))
+            {
+                string value = equals >= 0 ? arg[(equals + 1)..] : string.Empty;
+                if (seenSafetyValues.TryGetValue(displayKey, out string? previous) &&
+                    !string.Equals(previous, value, StringComparison.OrdinalIgnoreCase))
+                {
+                    error = $"Conflicting values for '--{displayKey}'.";
+                    return false;
+                }
+
+                seenSafetyValues[displayKey] = value;
             }
         }
 
@@ -217,6 +447,8 @@ internal sealed class Program
             .Bind(builder.Configuration.GetSection(SqlOptions.SectionName))
             .ValidateDataAnnotations()
             .ValidateOnStart();
+
+        ValidateKnownConfigurationKeys(builder.Configuration);
 
         return builder;
     }

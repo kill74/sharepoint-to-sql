@@ -11,12 +11,19 @@ internal static class CredentialSetup
 {
     public static int Run()
     {
+        // Interactive prompts need a real console (ReadKey throws otherwise).
+        if (Console.IsInputRedirected)
+        {
+            Console.Error.WriteLine("ERROR: --setup-secrets requires an interactive terminal (stdin is redirected).");
+            return SyncExitCode.ConfigurationFailure;
+        }
+
         // Check the platform before prompting for anything secret.
         if (!OperatingSystem.IsWindows())
         {
-            Console.WriteLine("ERROR: DPAPI encryption is not available on this platform.");
-            Console.WriteLine("Use environment variables or user secrets instead.");
-            return SyncExitCode.GenericFailure;
+            Console.Error.WriteLine("ERROR: DPAPI encryption is not available on this platform.");
+            Console.Error.WriteLine("Use environment variables or user secrets instead.");
+            return SyncExitCode.ConfigurationFailure;
         }
 
         Console.WriteLine("=== Secure Credential Setup ===");
@@ -29,8 +36,8 @@ internal static class CredentialSetup
 
         if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(password))
         {
-            Console.WriteLine("ERROR: Username and password are required.");
-            return SyncExitCode.GenericFailure;
+            Console.Error.WriteLine("ERROR: Username and password are required.");
+            return SyncExitCode.ConfigurationFailure;
         }
 
         try
@@ -41,9 +48,9 @@ internal static class CredentialSetup
         }
         catch (PlatformNotSupportedException)
         {
-            Console.WriteLine("ERROR: DPAPI encryption is not available on this platform.");
-            Console.WriteLine("Use environment variables or user secrets instead.");
-            return SyncExitCode.GenericFailure;
+            Console.Error.WriteLine("ERROR: DPAPI encryption is not available on this platform.");
+            Console.Error.WriteLine("Use environment variables or user secrets instead.");
+            return SyncExitCode.ConfigurationFailure;
         }
         catch (Exception ex)
         {

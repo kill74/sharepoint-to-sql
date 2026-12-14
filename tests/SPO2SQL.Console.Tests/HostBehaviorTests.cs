@@ -25,6 +25,38 @@ public class ProgramSwitchTests
         Program.NormalizeArgs(["--list", "--validate-only"])
             .Should().Equal("--Application:ListFilter=", "--Application:ValidateOnly=true");
     }
+
+    [Theory]
+    [InlineData(new[] { "--Application:ValidateOnly=true" }, true)]
+    [InlineData(new[] { "--Sql:BatchSize", "500" }, true)] // space-separated value form
+    [InlineData(new[] { "--contentroot=/srv/spo2sql" }, true)]
+    [InlineData(new[] { "--environment=Development" }, true)]
+    [InlineData(new[] { "--Application:ValidateOnly=true", "--Application:ValidateOnly=true" }, true)]
+    [InlineData(new[] { "-validate-only" }, false)]
+    [InlineData(new[] { "positional" }, false)]
+    [InlineData(new[] { "--BogusSwitch" }, false)]
+    [InlineData(new[] { "--Application:DailyModee=false" }, false)]
+    [InlineData(new[] { "--BogusSection:Key=1" }, false)]
+    [InlineData(new[] { "--Application:ValidateOnly=true", "--Application:ValidateOnly=false" }, false)]
+    [InlineData(new[] { "--Application:ListFilter=A", "--Application:ListFilter=B" }, false)]
+    [InlineData(new[] { "--validate-only=garbage" }, false)]
+    public void TryValidateSwitches_FailClosedOnMistypedOrUnknownSwitches(string[] args, bool expectedValid)
+    {
+        string[] normalized = Program.NormalizeArgs(args);
+
+        bool valid = Program.TryValidateSwitches(normalized, out string? error);
+
+        valid.Should().Be(expectedValid, $"error was: {error}");
+    }
+
+    [Fact]
+    public void NormalizeArgs_SetupSecretsFalseToken_IsDroppedNotRejected()
+    {
+        string[] normalized = Program.NormalizeArgs(["--setup-secrets=false"]);
+
+        normalized.Should().BeEmpty();
+        Program.TryValidateSwitches(normalized, out _).Should().BeTrue();
+    }
 }
 
 public class ListFilterTests

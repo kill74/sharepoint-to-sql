@@ -11,7 +11,7 @@ RUN dotnet publish src/SPO2SQL.Console/SPO2SQL.Console.csproj \
       -c Release -r linux-x64 --self-contained false \
       -o /app/publish
 
-FROM mcr.microsoft.com/dotnet/runtime:10.0@sha256:521b9fe16b7ddb58d74c6b8c2a9a5cce1c1b75cfa9a76a51086a88362a10f4d8 AS runtime
+FROM mcr.microsoft.com/dotnet/runtime:11.0@sha256:2aab48e9619381d996363a9cdfc23d7f3b3c33a4d86f79e8c5c5b9be716ed7ab AS runtime
 WORKDIR /app
 RUN groupadd --system spo2sql && useradd --system --gid spo2sql --home-dir /home/spo2sql --create-home spo2sql
 ENV HOME=/home/spo2sql

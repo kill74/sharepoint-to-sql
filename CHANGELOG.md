@@ -6,6 +6,8 @@ curated summary.
 
 ## [Unreleased]
 
+## [2.2.0] — 2026-12-14
+
 ### Production readiness
 
 - Fail-closed configuration: removed the hard-coded tenant fallback

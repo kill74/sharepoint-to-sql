@@ -141,6 +141,92 @@ public sealed class ConfigurationReaderTests : IDisposable
     }
 
     [Fact]
+    public void GetSelectedColumns_ColumnWithoutSource_Throws()
+    {
+        WriteConfig("""
+            <Configuration>
+              <ReplicationConfiguration>
+                <SelectColumns>
+                  <column destination="Title" />
+                </SelectColumns>
+              </ReplicationConfiguration>
+            </Configuration>
+            """);
+
+        Action act = () => ConfigurationReader.GetSelectedColumns();
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*'source'*");
+    }
+
+    [Fact]
+    public void GetListConfigurations_ListWithoutName_Throws()
+    {
+        WriteConfig("""
+            <Configuration>
+              <ReplicationConfiguration>
+                <Lists>
+                  <List sharepointlist="Lists/A" />
+                </Lists>
+              </ReplicationConfiguration>
+            </Configuration>
+            """);
+
+        Action act = () => ConfigurationReader.GetListConfigurations();
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*'name'*");
+    }
+
+    [Fact]
+    public void GetListConfigurations_InvalidBooleanIgnore_Throws()
+    {
+        WriteConfig("""
+            <Configuration>
+              <ReplicationConfiguration>
+                <Lists>
+                  <List name="Activities" sharepointlist="Lists/A" ignore="ture" />
+                </Lists>
+              </ReplicationConfiguration>
+            </Configuration>
+            """);
+
+        Action act = () => ConfigurationReader.GetListConfigurations();
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*Invalid boolean*");
+    }
+
+    [Fact]
+    public void GetListConfigurations_IgnoreYes_ParsesAsTrue()
+    {
+        WriteConfig("""
+            <Configuration>
+              <ReplicationConfiguration>
+                <Lists>
+                  <List name="Activities" sharepointlist="Lists/A" ignore="yes" />
+                </Lists>
+              </ReplicationConfiguration>
+            </Configuration>
+            """);
+
+        ConfigurationReader.GetListConfigurations()!["Activities"].Ignore.Should().BeTrue();
+    }
+
+    [Fact]
+    public void GetSelectedColumns_GlobalDatatype_IsHonored()
+    {
+        WriteConfig("""
+            <Configuration>
+              <ReplicationConfiguration>
+                <SelectColumns>
+                  <column source="Amount" datatype="[decimal](18,2)" />
+                </SelectColumns>
+              </ReplicationConfiguration>
+            </Configuration>
+            """);
+
+        ConfigurationReader.GetSelectedColumns()!["Amount"].DataType.Should().Be("[decimal](18,2)");
+    }
+
+    [Fact]
     public void GetSharePointBaseUrl_ReturnsConfiguredOverride()
     {
         ConfigurationReader.SetSharePointBaseUrl("https://override.sharepoint.com/sites/dev");

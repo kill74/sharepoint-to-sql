@@ -117,6 +117,10 @@ internal sealed class SQLInteraction : IDisposable, IAsyncDisposable
 
     public Dictionary<string, ColumnMapping>? ColumnMappings { get; private set; }
 
+    /// <summary>Whether a configured datatype is a supported sized/bare SQL type.</summary>
+    internal static bool IsSupportedConfiguredSqlType(string? dataType) =>
+        SanitizeSqlType(dataType) != null;
+
     private static string? SanitizeSqlType(string? dataType)
     {
         if (dataType == null)
@@ -125,6 +129,15 @@ internal sealed class SQLInteraction : IDisposable, IAsyncDisposable
         }
 
         string trimmed = dataType.Trim();
+
+        // Sized forms accepted for parameterized types: [nvarchar](100),
+        // [nvarchar](MAX), [decimal](18,2) — validated strictly, canonicalized
+        // without spaces. Anything else sized (or out of range) falls back.
+        if (TryCanonicalizeSizedType(trimmed, out string? sized))
+        {
+            return sized;
+        }
+
         if (!ValidSqlTypes.Contains(trimmed))
         {
             Logger.LogWarning(
@@ -140,6 +153,77 @@ internal sealed class SQLInteraction : IDisposable, IAsyncDisposable
         }
 
         return trimmed;
+    }
+
+    /// <summary>Canonicalizes "[type](args)" forms if the type requires parameters and args are in range.</summary>
+    private static bool TryCanonicalizeSizedType(string trimmed, out string? canonical)
+    {
+        canonical = null;
+
+        int closeBracket = trimmed.IndexOf(']');
+        if (trimmed.Length == 0 || trimmed[0] != '[' ||
+            closeBracket < 0 ||
+            closeBracket + 1 >= trimmed.Length ||
+            trimmed[closeBracket + 1] != '(' ||
+            !trimmed.EndsWith(')'))
+        {
+            return false;
+        }
+
+        string baseType = trimmed[..(closeBracket + 1)];
+        if (!TypesRequiringParameters.Contains(baseType))
+        {
+            return false;
+        }
+
+        string args = trimmed[(closeBracket + 2)..^1].Trim();
+        string baseName = SqlSyncStore.NormalizeBaseSqlType(baseType);
+
+        if (string.Equals(args, "MAX", StringComparison.OrdinalIgnoreCase))
+        {
+            if (baseName is "nvarchar" or "varchar" or "varbinary")
+            {
+                canonical = $"{baseType}(MAX)";
+                return true;
+            }
+
+            return false;
+        }
+
+        string[] parts = args.Split(',');
+        if (baseName is "decimal")
+        {
+            if (parts.Length is < 1 or > 2 ||
+                !int.TryParse(parts[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int precision) ||
+                precision is < 1 or > 38)
+            {
+                return false;
+            }
+
+            int scale = 0;
+            if (parts.Length == 2 &&
+                (!int.TryParse(parts[1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out scale) ||
+                 scale < 0 || scale > precision))
+            {
+                return false;
+            }
+
+            canonical = $"{baseType}({precision},{scale})";
+            return true;
+        }
+
+        // Character/binary lengths (nchar is capped at 4000 chars in SQL Server).
+        int maxLength = baseName is "nvarchar" or "nchar" ? 4000 : 8000;
+        if (parts.Length == 1 &&
+            int.TryParse(parts[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int length) &&
+            length is >= 1 and <= 8000 &&
+            length <= maxLength)
+        {
+            canonical = $"{baseType}({length})";
+            return true;
+        }
+
+        return false;
     }
 
     public void Dispose()
@@ -479,6 +563,15 @@ internal sealed class SQLInteraction : IDisposable, IAsyncDisposable
             // destination schema while the run still records Completed.
             string columnName = field.InternalName;
 
+            // GlobalIgnore is a veto: it wins over every mapping mode
+            // (per-list, global SelectColumns, or unmapped), matching the
+            // documented "never synced, for any list" contract.
+            if (ignoredColumns != null && ignoredColumns.Contains(columnName))
+            {
+                ignoredFields++;
+                continue;
+            }
+
             if (ColumnMappings != null)
             {
                 if (ColumnMappings.TryGetValue(columnName, out var mapping))
@@ -497,10 +590,6 @@ internal sealed class SQLInteraction : IDisposable, IAsyncDisposable
                 {
                     skippedFields++;
                 }
-            }
-            else if (ignoredColumns != null && ignoredColumns.Contains(columnName))
-            {
-                ignoredFields++;
             }
             else
             {
@@ -671,6 +760,8 @@ internal sealed class SQLInteraction : IDisposable, IAsyncDisposable
             text += "IN";
         }
 
+        text = DecodeSharePointEscapes(text);
+
         var sanitized = new StringBuilder();
         foreach (char c in text)
         {
@@ -679,8 +770,33 @@ internal sealed class SQLInteraction : IDisposable, IAsyncDisposable
 
         return CultureInfo.InvariantCulture.TextInfo
             .ToTitleCase(sanitized.ToString())
-            .Replace(" ", string.Empty)
-            .Replace("X0020", string.Empty)
-            .Replace("X003a", string.Empty);
+            .Replace(" ", string.Empty);
+    }
+
+    /// <summary>
+    /// Decodes SharePoint's _xHHHH_ internal-name escapes (e.g. _x0020_ →
+    /// space, _x003a_ → ':') case-insensitively. Only the underscore-delimited
+    /// form is an escape — literal "X0020" text in a name is preserved
+    /// (the old blind substring replacements mangled legitimate names).
+    /// </summary>
+    private static string DecodeSharePointEscapes(string text)
+    {
+        var decoded = new StringBuilder(text.Length);
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '_' && i + 6 < text.Length &&
+                (text[i + 1] is 'x' or 'X') && text[i + 6] == '_' &&
+                int.TryParse(text.AsSpan(i + 2, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int code) &&
+                code is >= 0 and <= 0xFFFF)
+            {
+                decoded.Append((char)code);
+                i += 6;
+                continue;
+            }
+
+            decoded.Append(text[i]);
+        }
+
+        return decoded.ToString();
     }
 }

@@ -937,6 +937,38 @@ SELECT COUNT(*) FROM [SchemaVersions] WHERE [Version] = 1";
     }
 
     [Fact]
+    public async Task AddMissingColumns_AddsSnapshotWhenMissing()
+    {
+        _fixture.SkipIfUnavailable();
+
+        await using var connection = new SqlConnection(_fixture.ConnectionString);
+        await connection.OpenAsync();
+        const string table = "T_NoSnapshot";
+
+        await using (SqlCommand create = connection.CreateCommand())
+        {
+            create.CommandText = $@"
+CREATE TABLE [{table}] ([ID] int NULL, [Title] nvarchar(100) NULL);
+INSERT INTO [{table}] ([ID], [Title]) VALUES (7, N'legacy');";
+            await create.ExecuteNonQueryAsync();
+        }
+
+        var store = new SqlSyncStore(connection, table, commandTimeoutSeconds: 60);
+        await store.AddMissingColumnsAsync(Columns, CancellationToken.None);
+
+        await using SqlCommand verify = connection.CreateCommand();
+        verify.CommandText = $@"
+SELECT
+  (SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID(@table) AND name = N'Snapshot'),
+  (SELECT [SourceItemId] FROM [{table}] WHERE [ID] = 7)";
+        verify.Parameters.AddWithValue("@table", $"[{table}]");
+        await using SqlDataReader reader = await verify.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        reader.GetInt32(0).Should().Be(1, "Snapshot is added additively like other technical columns");
+        reader.GetInt32(1).Should().Be(7, "legacy ID backfill still applies");
+    }
+
+    [Fact]
     public async Task PooledConnection_ClearPoolReleasesSessionLock()
     {
         _fixture.SkipIfUnavailable();

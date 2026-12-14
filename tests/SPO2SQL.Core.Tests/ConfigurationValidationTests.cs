@@ -95,6 +95,30 @@ public class ConfigurationValidationTests
     }
 
     [Fact]
+    public void ValidateColumnMappings_UnsupportedDatatype_IsError()
+    {
+        var mappings = new Dictionary<string, ColumnMapping>
+        {
+            ["Amount"] = new ColumnMapping { Source = "Amount", Destination = "Amount", DataType = "[bogus](1)" }
+        };
+
+        ConfigurationReader.ValidateColumnMappings(mappings, "list 'Activities'")
+            .Should().ContainSingle().Which.Should().Contain("unsupported datatype");
+    }
+
+    [Fact]
+    public void ValidateColumnMappings_SizedDatatype_Passes()
+    {
+        var mappings = new Dictionary<string, ColumnMapping>
+        {
+            ["Amount"] = new ColumnMapping { Source = "Amount", Destination = "Amount", DataType = "[decimal](18,2)" },
+            ["Title"] = new ColumnMapping { Source = "Title", Destination = "Title", DataType = "[nvarchar](100)" }
+        };
+
+        ConfigurationReader.ValidateColumnMappings(mappings, "list 'Activities'").Should().BeEmpty();
+    }
+
+    [Fact]
     public void ValidateColumnMappings_EmptyDestination_IsError()
     {
         var mappings = new Dictionary<string, ColumnMapping>

@@ -28,6 +28,14 @@ public class SqlTypeResolutionTests
     // Configured datatype wins when valid…
     [InlineData("Text", false, "[bigint]", "[bigint]")]
     [InlineData("Text", false, "[nvarchar](MAX)", "[nvarchar](MAX)")]
+    [InlineData("Text", false, "[nvarchar](100)", "[nvarchar](100)")]
+    [InlineData("Text", false, "[varchar](8000)", "[varchar](8000)")]
+    [InlineData("Number", false, "[decimal](18,2)", "[decimal](18,2)")]
+    [InlineData("Number", false, "[decimal](18)", "[decimal](18,0)")]
+    // Sized but invalid/out-of-range falls back to the inferred type.
+    [InlineData("Text", false, "[nvarchar](99999)", "[nvarchar](MAX)")]
+    [InlineData("Number", false, "[decimal](2,5)", "[float]")]
+    [InlineData("Text", false, "[int](5)", "[nvarchar](MAX)")]
     // …and an invalid/parameterless configured type falls back to inferred.
     [InlineData("Text", false, "[nvarchar]", "[nvarchar](MAX)")]
     [InlineData("Integer", false, "[not-a-type]", "[int]")]

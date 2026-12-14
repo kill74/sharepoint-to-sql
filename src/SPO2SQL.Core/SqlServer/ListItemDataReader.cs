@@ -196,6 +196,19 @@ internal sealed class ListItemDataReader : IDataReader
         };
     }
 
+    /// <summary>Short, surrogate-safe preview of a value for error messages (no full payloads in logs).</summary>
+    private static string PreviewValue(object? value)
+    {
+        string text = value?.ToString() ?? "(null)";
+        if (text.Length <= 20)
+        {
+            return text;
+        }
+
+        string head = text[..20];
+        return char.IsHighSurrogate(head[^1]) ? head[..^1] + "…" : head + "…";
+    }
+
     /// <summary>
     /// XML datatype overrides can disagree with SharePoint's runtime value
     /// types (e.g. a string "7" for an [int] column). Convert when the value
@@ -229,7 +242,7 @@ internal sealed class ListItemDataReader : IDataReader
                 }
 
                 throw new InvalidOperationException(
-                    $"Cannot convert value '{value}' to Guid for column '{columnName}'.");
+                    $"Cannot convert value '{PreviewValue(value)}' to Guid for column '{columnName}'.");
             }
 
             if (targetType == typeof(bool) && value is string boolText)
@@ -250,7 +263,7 @@ internal sealed class ListItemDataReader : IDataReader
                 }
 
                 throw new InvalidOperationException(
-                    $"Cannot convert value '{value}' to Boolean for column '{columnName}'.");
+                    $"Cannot convert value '{PreviewValue(value)}' to Boolean for column '{columnName}'.");
             }
 
             if (targetType.IsPrimitive || targetType == typeof(DateTime) ||
@@ -265,7 +278,7 @@ internal sealed class ListItemDataReader : IDataReader
             // whose runtime type contradicts GetFieldType (which makes
             // SqlBulkCopy throw a bare InvalidCastException instead).
             throw new InvalidOperationException(
-                $"Cannot convert value '{value}' ({value?.GetType().Name}) to {targetType.Name} for column '{columnName}'.", ex);
+                $"Cannot convert value '{PreviewValue(value)}' ({value?.GetType().Name}) to {targetType.Name} for column '{columnName}'.", ex);
         }
 
         return value;

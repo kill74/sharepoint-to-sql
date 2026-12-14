@@ -402,6 +402,7 @@ SELECT CASE WHEN OBJECT_ID(@TableName, N'U') IS NULL THEN 0 ELSE 1 END,
     {
         var technical = new[]
         {
+            new SqlColumn(SyncColumns.Snapshot, "datetime2"),
             new SqlColumn(SyncColumns.SourceItemId, "int"),
             new SqlColumn(SyncColumns.IsDeleted, "bit"),
             new SqlColumn(SyncColumns.DeletedUtc, "datetime2"),
@@ -1018,7 +1019,7 @@ VALUES
         command.Parameters.Add("@error", SqlDbType.NVarChar, 4000).Value =
             string.IsNullOrWhiteSpace(record.Error)
                 ? DBNull.Value
-                : record.Error.Length > 4000 ? record.Error[..4000] : record.Error;
+                : TruncateError(record.Error);
         command.Parameters.Add("@skippedFields", SqlDbType.Int).Value = record.SkippedFields;
         command.Parameters.Add("@ignoredFields", SqlDbType.Int).Value = record.IgnoredFields;
 
@@ -1287,4 +1288,16 @@ SELECT @result;";
     }
 
     private static string Escape(string identifier) => identifier.Replace("]", "]]", StringComparison.Ordinal);
+
+    /// <summary>Truncates to the [SyncRuns].[Error] width without splitting a surrogate pair.</summary>
+    private static string TruncateError(string error)
+    {
+        if (error.Length <= 4000)
+        {
+            return error;
+        }
+
+        string head = error[..4000];
+        return char.IsHighSurrogate(head[^1]) ? head[..^1] : head;
+    }
 }

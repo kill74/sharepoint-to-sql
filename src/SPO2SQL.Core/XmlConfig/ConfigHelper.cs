@@ -92,8 +92,40 @@ public static class ConfigurationReader
         }
     }
 
-    private static bool ParseBoolean(string? value, bool defaultValue) =>
-        bool.TryParse(value, out bool result) ? result : defaultValue;
+    /// <summary>
+    /// Strict boolean: true/false (bool.TryParse), 1/0 and yes/no are accepted;
+    /// anything else is a configuration error instead of silently defaulting
+    /// (a typo like ignore="ture" must never activate a list or sync a column
+    /// the operator meant to exclude).
+    /// </summary>
+    private static bool ParseBoolean(string? value, bool defaultValue)
+    {
+        if (value == null)
+        {
+            return defaultValue;
+        }
+
+        string trimmed = value.Trim();
+        if (bool.TryParse(trimmed, out bool result))
+        {
+            return result;
+        }
+
+        if (trimmed.Equals("1", StringComparison.Ordinal) ||
+            trimmed.Equals("yes", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (trimmed.Equals("0", StringComparison.Ordinal) ||
+            trimmed.Equals("no", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        throw new InvalidOperationException(
+            $"Invalid boolean value '{value}' in XML configuration (expected true/false).");
+    }
 
     private static XmlDocument LoadConfig()
     {
@@ -187,17 +219,20 @@ public static class ConfigurationReader
                         var sourceAttr = node.Attributes?["source"];
                         if (sourceAttr == null)
                         {
-                            continue;
+                            throw new InvalidOperationException(
+                                "Global <column> in XML configuration is missing its required 'source' attribute.");
                         }
 
                         var destAttr = node.Attributes?["destination"];
                         var ignoreAttr = node.Attributes?["ignore"];
+                        var datatypeAttr = node.Attributes?["datatype"];
 
                         var mapping = new ColumnMapping
                         {
                             Source = sourceAttr.Value,
                             Destination = destAttr?.Value ?? sourceAttr.Value,
-                            Ignore = ParseBoolean(ignoreAttr?.Value, false)
+                            Ignore = ParseBoolean(ignoreAttr?.Value, false),
+                            DataType = datatypeAttr?.Value
                         };
 
                         AddUnique(columnMappings, mapping.Source, mapping, "column mapping");
@@ -352,7 +387,8 @@ public static class ConfigurationReader
                         var nameAttr = listNode.Attributes?["name"];
                         if (nameAttr == null)
                         {
-                            continue;
+                            throw new InvalidOperationException(
+                                "A <List> element in the XML configuration is missing its required 'name' attribute.");
                         }
 
                         var contextAttr = listNode.Attributes?["sharepointlist"];
@@ -467,6 +503,14 @@ public static class ConfigurationReader
                 errors.Add($"Column mapping '{key}' in {context} has an empty source field.");
             }
 
+            if (!string.IsNullOrWhiteSpace(mapping.DataType) &&
+                !SPO2SQL.SqlServer.SQLInteraction.IsSupportedConfiguredSqlType(mapping.DataType))
+            {
+                errors.Add(
+                    $"Column mapping '{key}' in {context} has unsupported datatype '{mapping.DataType.Trim()}'; " +
+                    "use a supported sized type such as [nvarchar](100), [decimal](18,2) or [nvarchar](MAX).");
+            }
+
             if (string.IsNullOrWhiteSpace(mapping.Destination))
             {
                 errors.Add($"Column mapping '{key}' in {context} has an empty destination column.");
@@ -508,7 +552,8 @@ public static class ConfigurationReader
             var sourceAttr = node.Attributes?["source"];
             if (sourceAttr == null)
             {
-                continue;
+                throw new InvalidOperationException(
+                    "A <column> element in the XML configuration is missing its required 'source' attribute.");
             }
 
             var destAttr = node.Attributes?["destination"];

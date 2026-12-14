@@ -1,0 +1,14 @@
+.git
+.github
+.idea
+.vscode
+**/bin/
+**/obj/
+TestResults/
+docs/_site/
+*.user
+.jules/
+*.pfx
+**/*.env
+**/secrets.json
+**/XmlConfig/UserConfig.xml

@@ -1,0 +1,63 @@
+name: Live SharePoint smoke tests
+
+# Weekly opt-in live-tenant smoke run (tests/SPO2SQL.LiveTests). Disabled
+# unless the repository variable SPO2SQL_LIVE_ENABLED == 'true' AND the
+# SPO2SQL_LIVE_SP_* secrets below are configured. Never runs on PRs (fork PRs
+# must not get access to tenant credentials) and never touches production
+# data: the tests only read list metadata + the first page of one list.
+
+on:
+  schedule:
+    - cron: '0 6 * * 1' # Mondays 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    name: Live SharePoint smoke tests
+    if: ${{ vars.SPO2SQL_LIVE_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET 10.0
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Materialize app-only certificate from secret
+        env:
+          CERT_B64: ${{ secrets.SPO2SQL_LIVE_SP_CERT_B64 }}
+          SPO2SQL_LIVE_SP_SITE_URL: ${{ secrets.SPO2SQL_LIVE_SP_SITE_URL }}
+          SPO2SQL_LIVE_SP_TENANT_ID: ${{ secrets.SPO2SQL_LIVE_SP_TENANT_ID }}
+          SPO2SQL_LIVE_SP_CLIENT_ID: ${{ secrets.SPO2SQL_LIVE_SP_CLIENT_ID }}
+          SPO2SQL_LIVE_SP_LIST_NAME: ${{ secrets.SPO2SQL_LIVE_SP_LIST_NAME }}
+          SPO2SQL_LIVE_SP_LIST_PATH: ${{ secrets.SPO2SQL_LIVE_SP_LIST_PATH }}
+        run: |
+          missing=0
+          for v in SPO2SQL_LIVE_SP_SITE_URL SPO2SQL_LIVE_SP_TENANT_ID SPO2SQL_LIVE_SP_CLIENT_ID SPO2SQL_LIVE_SP_LIST_NAME SPO2SQL_LIVE_SP_LIST_PATH CERT_B64; do
+            if [ -z "${!v}" ]; then echo "Required secret $v is not configured."; missing=1; fi
+          done
+          if [ "$missing" -eq 1 ]; then exit 1; fi
+          printf '%s' "$CERT_B64" | base64 -d > "$RUNNER_TEMP/spo2sql-live.pfx"
+          chmod 600 "$RUNNER_TEMP/spo2sql-live.pfx"
+
+      - name: Restore
+        run: dotnet restore tests/SPO2SQL.LiveTests/SPO2SQL.LiveTests.csproj
+
+      - name: Run live smoke tests
+        env:
+          SPO2SQL_LIVE_SP_SITE_URL: ${{ secrets.SPO2SQL_LIVE_SP_SITE_URL }}
+          SPO2SQL_LIVE_SP_TENANT_ID: ${{ secrets.SPO2SQL_LIVE_SP_TENANT_ID }}
+          SPO2SQL_LIVE_SP_CLIENT_ID: ${{ secrets.SPO2SQL_LIVE_SP_CLIENT_ID }}
+          SPO2SQL_LIVE_SP_CERT_PATH: ${{ runner.temp }}/spo2sql-live.pfx
+          SPO2SQL_LIVE_SP_CERT_PASSWORD: ${{ secrets.SPO2SQL_LIVE_SP_CERT_PASSWORD }}
+          SPO2SQL_LIVE_SP_LIST_NAME: ${{ secrets.SPO2SQL_LIVE_SP_LIST_NAME }}
+          SPO2SQL_LIVE_SP_LIST_PATH: ${{ secrets.SPO2SQL_LIVE_SP_LIST_PATH }}
+        run: dotnet test tests/SPO2SQL.LiveTests/SPO2SQL.LiveTests.csproj --no-restore

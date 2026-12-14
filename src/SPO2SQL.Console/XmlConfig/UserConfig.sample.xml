@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SPO2SQL list/column mappings — SAMPLE.
+
+  Copy to XmlConfig/UserConfig.xml next to the executable (the path in
+  Application:LegacyConfigPath), then edit:
+    * set name / sharepointlist for each real list and remove ignore="true"
+    * adjust the column mappings (source = SharePoint internal field name,
+      destination = SQL column name, datatype = optional SQL type override)
+
+  The example list below is ignore="true" so copying this file unchanged
+  fails fast ("defines no active lists") instead of syncing a wrong list.
+-->
+<Configuration>
+  <SharePoint>
+    <!-- Optional legacy fallback; SharePoint:SiteUrl in appsettings/env wins. -->
+    <BaseUrl>https://your-tenant.sharepoint.com</BaseUrl>
+  </SharePoint>
+
+  <ReplicationConfiguration>
+    <!-- Columns synced for every list without a per-list Columns section. -->
+    <SelectColumns>
+      <column source="Title" destination="Title" />
+      <column source="Modified" destination="Modified" />
+    </SelectColumns>
+
+    <!-- Fields never synced, for any list. -->
+    <GlobalIgnore>
+      <Column>Attachments</Column>
+    </GlobalIgnore>
+
+    <Lists>
+      <List name="Example" sharepointlist="Lists/Example" ignore="true">
+        <Columns>
+          <column source="Title" destination="Title" datatype="[nvarchar](MAX)" />
+          <column source="Status" destination="Status" />
+          <column source="InternalNotes" destination="InternalNotes" ignore="true" />
+        </Columns>
+      </List>
+    </Lists>
+  </ReplicationConfiguration>
+</Configuration>

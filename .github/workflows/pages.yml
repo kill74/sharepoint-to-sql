@@ -1,0 +1,97 @@
+name: Deploy docs
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'docs/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+# Allow one deployment at a time. Do not cancel an in-progress deployment:
+# a half-published Pages site is worse than a slightly stale one.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate site
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Verify required files and local links
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f docs/index.html
+          test -f docs/assets/style.css
+          test -f docs/assets/script.js
+
+          # Every local href/src in index.html must resolve to a file in
+          # docs/ — either verbatim or as the Markdown source of a rendered
+          # page (OPERATIONS.html <- OPERATIONS.md).
+          grep -oE '(href|src)="[^"]+"' docs/index.html | cut -d'"' -f2 > /tmp/spo2sql-doc-links.txt
+          test -s /tmp/spo2sql-doc-links.txt
+          while IFS= read -r target; do
+            case "$target" in
+              http://*|https://*|'#'*|mailto:*) continue ;;
+              data:*) continue ;;
+            esac
+            rel="${target%%#*}"
+            path="docs/$rel"
+            mdpath="docs/${rel%.html}.md"
+            if [[ "$rel" == */ ]]; then
+              # Directory link rendered from its README.md (readme-index).
+              test -f "docs/${rel}README.md" || { echo "Missing local asset: docs/${rel}README.md"; exit 1; }
+            else
+              test -f "$path" || test -f "$mdpath" || { echo "Missing local asset: $path"; exit 1; }
+            fi
+            echo "OK: $target"
+          done < /tmp/spo2sql-doc-links.txt
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Configure Pages
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+
+      # Renders docs/*.md with Jekyll (see docs/_config.yml); the custom
+      # index.html landing page is copied through unchanged.
+      - name: Build site with Jekyll
+        uses: actions/jekyll-build-pages@44a6e6beabd48582f863aeeb6cb2151cc1716697 # v1
+        with:
+          source: docs
+          destination: _site
+
+      - name: Upload site artifact
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+        with:
+          path: _site
+
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

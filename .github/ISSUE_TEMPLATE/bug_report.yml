@@ -1,0 +1,38 @@
+name: Bug report
+description: Something is not working as documented
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please do not include credentials, connection
+        strings, certificates, or tenant data in issues or logs.
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps
+      description: Steps, configuration (redacted), and relevant log excerpts.
+      placeholder: |
+        1. Set Application:DailyMode=...
+        2. Run with --validate-only / normal run
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and exit code
+      description: Relevant log lines (secrets redacted) and the process exit code (0–5, see docs/OPERATIONS.md).
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, .NET SDK/runtime version, SQL Server version, auth mode (app-only vs legacy).

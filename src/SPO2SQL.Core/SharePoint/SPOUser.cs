@@ -131,6 +131,7 @@ public sealed class SPOUser : IDisposable
                     result = await _confidentialApp
                         .AcquireTokenForClient([scope])
                         .ExecuteAsync()
+                        .WaitAsync(s_tokenLockTimeout)
                         .ConfigureAwait(false);
                 }
                 else
@@ -141,6 +142,7 @@ public sealed class SPOUser : IDisposable
                         result = await _publicApp!
                             .AcquireTokenByUsernamePassword([scope], Username, _plainPassword)
                             .ExecuteAsync()
+                            .WaitAsync(s_tokenLockTimeout)
                             .ConfigureAwait(false);
 #pragma warning restore CS0618
                     }

@@ -783,6 +783,31 @@ SELECT
     }
 
     [Fact]
+    public async Task EnsureMetadata_NewerSchemaVersion_WarnsButDoesNotThrow()
+    {
+        _fixture.SkipIfUnavailable();
+
+        await using var connection = new SqlConnection(_fixture.ConnectionString);
+        await connection.OpenAsync();
+        SqlSyncStore store = await CreateStoreAsync(connection, "T_FutureSchema");
+
+        await using (SqlCommand insert = connection.CreateCommand())
+        {
+            insert.CommandText =
+                "INSERT INTO [SchemaVersions] ([Version], [AppliedUtc], [Description]) VALUES (99, SYSUTCDATETIME(), N'future');";
+            await insert.ExecuteNonQueryAsync();
+        }
+
+        var freshStore = new SqlSyncStore(connection, "T_FutureSchema", commandTimeoutSeconds: 60);
+        await freshStore.EnsureMetadataTableAsync(CancellationToken.None);
+
+        await using SqlCommand verify = connection.CreateCommand();
+        verify.CommandText = "SELECT COUNT(*) FROM [SchemaVersions] WHERE [Version] = 99";
+        Convert.ToInt32(await verify.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture)
+            .Should().Be(1, "newer schema rows are left untouched");
+    }
+
+    [Fact]
     public async Task ReconciliationMismatch_RollsBackRowsAndCheckpoint()
     {
         _fixture.SkipIfUnavailable();

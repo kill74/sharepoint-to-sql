@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using System.Data;
 using System.Globalization;
 using Microsoft.Data.SqlClient;
@@ -143,17 +145,21 @@ internal sealed class SqlSyncStore
     /// </summary>
     public async Task AcquireSyncLockAsync(CancellationToken cancellationToken)
     {
+        // Optimistic: if the server grants the lock but the result is lost
+        // (connection break), the held flag must already be set so retry/
+        // dispose paths attempt release (or pool-clear) instead of leaking
+        // the still-locked session back into the pool.
+        _syncLockHeld = true;
         int result = await AcquireAppLockAsync(SyncLockResource(), lockTimeoutMs: 0, cancellationToken)
             .ConfigureAwait(false);
 
         if (result < 0)
         {
+            _syncLockHeld = false;
             throw new SyncLockHeldException(
                 $"Another synchronization is already running for table '{_tableName}' " +
                 $"(sp_getapplock returned {result.ToString(CultureInfo.InvariantCulture)}).");
         }
-
-        _syncLockHeld = true;
     }
 
     public async Task ReleaseSyncLockAsync(CancellationToken cancellationToken)
@@ -205,26 +211,48 @@ internal sealed class SqlSyncStore
         {
             // The fast path must also require every object added by later
             // schema versions, or upgraded databases would never migrate.
+            // Existence-only fast path (catalog queries, safe on missing
+            // tables). Row-level version state is probed separately below,
+            // because SQL Server binds table names at compile time even in
+            // unreachable CASE branches.
             check.CommandText = @"
 SELECT CASE
     WHEN OBJECT_ID(N'[Metadata]', N'U') IS NULL
       OR OBJECT_ID(N'[SyncRuns]', N'U') IS NULL
       OR OBJECT_ID(N'[SchemaVersions]', N'U') IS NULL
+      OR COL_LENGTH(N'[Metadata]', N'LastRefreshDate') IS NULL
+      OR COL_LENGTH(N'[SyncRuns]', N'RunId') IS NULL
+      OR COL_LENGTH(N'[SyncRuns]', N'TableName') IS NULL
+      OR COL_LENGTH(N'[SyncRuns]', N'StartedUtc') IS NULL
       OR COL_LENGTH(N'[SyncRuns]', N'SkippedFields') IS NULL
       OR COL_LENGTH(N'[SyncRuns]', N'IgnoredFields') IS NULL
+      OR COL_LENGTH(N'[SchemaVersions]', N'Version') IS NULL
+      OR COL_LENGTH(N'[SchemaVersions]', N'AppliedUtc') IS NULL
+      OR COL_LENGTH(N'[SchemaVersions]', N'Description') IS NULL
       OR NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'[SyncRuns]', N'U') AND name = N'IX_SyncRuns_StartedUtc')
       OR NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'[SyncRuns]', N'U') AND name = N'IX_SyncRuns_TableName_StartedUtc')
     THEN 0 ELSE 1 END";
             object? exists = await check.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
             if (Convert.ToInt32(exists, CultureInfo.InvariantCulture) != 0)
             {
-                return;
+                // Objects exist; verify the version row state (missing row
+                // heals below; newer-than-build falls through to the warning).
+                await using SqlCommand versionProbe = CreateCommand();
+                versionProbe.CommandText =
+                    "SELECT COALESCE(MAX([Version]), 0) FROM [SchemaVersions]";
+                int databaseVersion = Convert.ToInt32(
+                    await versionProbe.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false),
+                    CultureInfo.InvariantCulture);
+                if (databaseVersion == CurrentSchemaVersion)
+                {
+                    return;
+                }
             }
         }
 
         // Metadata is shared by every list, so serialise the one-time DDL across
         // concurrent list synchronizations instead of racing on CREATE TABLE.
-        int result = await AcquireAppLockAsync(SchemaLockResource, lockTimeoutMs: 30_000, cancellationToken)
+        int result = await AcquireAppLockAsync(SchemaLockResource, lockTimeoutMs: 120_000, cancellationToken)
             .ConfigureAwait(false);
         if (result < 0)
         {
@@ -234,6 +262,29 @@ SELECT CASE
 
         try
         {
+            // Newer-schema ceiling: warn (don't mutate) when the database was
+            // migrated by a newer build than this binary understands.
+            await using (SqlCommand versionCheck = CreateCommand())
+            {
+                versionCheck.CommandText = "SELECT OBJECT_ID(N'[SchemaVersions]', N'U')";
+                object? schemaVersionsId = await versionCheck.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+                int databaseVersion = 0;
+                if (schemaVersionsId is int)
+                {
+                    await using SqlCommand maxVersion = CreateCommand();
+                    maxVersion.CommandText = "SELECT COALESCE(MAX([Version]), 0) FROM [SchemaVersions]";
+                    databaseVersion = Convert.ToInt32(
+                        await maxVersion.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false),
+                        CultureInfo.InvariantCulture);
+                }
+                if (databaseVersion > CurrentSchemaVersion)
+                {
+                    Logger.LogWarning(
+                        $"[EnsureMetadata] Database schema version {databaseVersion} is newer than this build's {CurrentSchemaVersion}; " +
+                        "continuing — objects from newer builds are left untouched.");
+                }
+            }
+
             await using SqlCommand command = CreateCommand();
             command.CommandText = $@"
 IF OBJECT_ID(N'[Metadata]', N'U') IS NULL
@@ -244,6 +295,9 @@ BEGIN
         [LastRefreshDate] datetime2 NULL
     );
 END
+
+IF COL_LENGTH(N'[Metadata]', N'LastRefreshDate') IS NULL
+    ALTER TABLE [Metadata] ADD [LastRefreshDate] datetime2 NULL;
 
 IF OBJECT_ID(N'[SyncRuns]', N'U') IS NULL
 BEGIN
@@ -267,6 +321,15 @@ BEGIN
     );
 END
 
+IF COL_LENGTH(N'[SyncRuns]', N'RunId') IS NULL
+    ALTER TABLE [SyncRuns] ADD [RunId] uniqueidentifier NULL;
+
+IF COL_LENGTH(N'[SyncRuns]', N'TableName') IS NULL
+    ALTER TABLE [SyncRuns] ADD [TableName] nvarchar(255) NULL;
+
+IF COL_LENGTH(N'[SyncRuns]', N'StartedUtc') IS NULL
+    ALTER TABLE [SyncRuns] ADD [StartedUtc] datetime2 NULL;
+
 IF OBJECT_ID(N'[SchemaVersions]', N'U') IS NULL
 BEGIN
     CREATE TABLE [SchemaVersions]
@@ -278,6 +341,15 @@ BEGIN
     INSERT INTO [SchemaVersions] ([Version], [AppliedUtc], [Description])
     VALUES ({CurrentSchemaVersion}, SYSUTCDATETIME(), N'Metadata + SyncRuns (incl. SkippedFields/IgnoredFields) + SyncRuns indexes');
 END
+
+IF COL_LENGTH(N'[SchemaVersions]', N'Version') IS NULL
+    ALTER TABLE [SchemaVersions] ADD [Version] int NULL;
+
+IF COL_LENGTH(N'[SchemaVersions]', N'AppliedUtc') IS NULL
+    ALTER TABLE [SchemaVersions] ADD [AppliedUtc] datetime2 NULL;
+
+IF COL_LENGTH(N'[SchemaVersions]', N'Description') IS NULL
+    ALTER TABLE [SchemaVersions] ADD [Description] nvarchar(400) NULL;
 
 -- Covers databases where [SchemaVersions] pre-exists without the row.
 IF NOT EXISTS (SELECT 1 FROM [SchemaVersions] WHERE [Version] = {CurrentSchemaVersion})
@@ -307,10 +379,12 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'[SyncRuns
             }
             catch (Exception ex)
             {
-                // Destroy the pooled session so the schema lock cannot leak
-                // into the pool and block every other list for 30 s.
-                Logger.LogError("[EnsureMetadata] Failed to release schema lock; clearing pool so the locked session is destroyed", ex);
-                ClearConnectionPool();
+                // The schema lock belongs to this session; if release failed
+                // it stays held while the session lives. Destroy the session
+                // (pool-clear + close) and reopen a fresh one, reacquiring
+                // the sync lock this store already held, so no lock leaks.
+                Logger.LogError("[EnsureMetadata] Failed to release schema lock; recovering session", ex);
+                await RecoverSessionAfterLockReleaseFailureAsync().ConfigureAwait(false);
             }
         }
     }
@@ -616,7 +690,7 @@ SELECT CASE WHEN OBJECT_ID(@TableName, N'U') IS NULL THEN 0 ELSE 1 END,
         {
             DestinationTableName = "#staging",
             BatchSize = request.BatchSize,
-            BulkCopyTimeout = _commandTimeoutSeconds,
+            BulkCopyTimeout = _applyCommandTimeoutSeconds,
             EnableStreaming = true
         };
 
@@ -662,15 +736,17 @@ WHERE s.[SourceItemId] IS NOT NULL
         CancellationToken cancellationToken)
     {
         // The staged side needs no DISTINCT: DedupeStagingAsync already ran.
-        // The active-not-staged anti-join is only computed for full syncs —
-        // for incremental runs its result is discarded by definition, and
-        // computing it would scan the whole target table on every run,
-        // defeating the incremental path's O(delta) profile.
-        string activeNotStagedSql = request.FullSync
-            ? $@"(SELECT COUNT(*) FROM (SELECT DISTINCT [{SyncColumns.SourceItemId}] AS Id FROM {SafeTable}
-                          WHERE ISNULL([{SyncColumns.IsDeleted}], 0) = 0
-                            AND [{SyncColumns.SourceItemId}] IS NOT NULL) t
-    WHERE NOT EXISTS (SELECT 1 FROM #staging s WHERE s.[{SyncColumns.SourceItemId}] = t.Id))"
+        // Full-sync set equality is proven by subset + equal distinct counts
+        // (finite sets), which is one index scan instead of a second
+        // anti-join over the whole target after soft-delete just ran.
+        // Incremental runs only check the subset term (their active set
+        // legitimately contains untouched rows) — no target scan at all.
+        string activeCountSql = request.FullSync
+            ? $"(SELECT COUNT(DISTINCT [{SyncColumns.SourceItemId}]) FROM {SafeTable} " +
+              $"WHERE ISNULL([{SyncColumns.IsDeleted}], 0) = 0 AND [{SyncColumns.SourceItemId}] IS NOT NULL)"
+            : "0";
+        string stagedCountSql = request.FullSync
+            ? $"(SELECT COUNT(*) FROM #staging WHERE [{SyncColumns.SourceItemId}] IS NOT NULL)"
             : "0";
 
         await using SqlCommand command = CreateCommand(_transaction);
@@ -681,7 +757,8 @@ SELECT
     WHERE NOT EXISTS (SELECT 1 FROM {SafeTable} t
                        WHERE t.[{SyncColumns.SourceItemId}] = s.Id
                          AND ISNULL(t.[{SyncColumns.IsDeleted}], 0) = 0)),
-  {activeNotStagedSql};";
+  {activeCountSql},
+  {stagedCountSql};";
 
         await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -691,14 +768,19 @@ SELECT
         }
 
         int stagedNotActive = reader.GetInt32(0);
-        int activeNotStaged = reader.GetInt32(1);
+        int activeDistinct = reader.GetInt32(1);
+        int stagedDistinct = reader.GetInt32(2);
 
-        bool reconciled = stagedNotActive == 0 && (!request.FullSync || activeNotStaged == 0);
+        // Subset (staged ⊆ active) held for both modes; for full syncs set
+        // equality also needs equal distinct counts. Soft-delete already
+        // guarantees active ⊆ staged, so unequal counts mean divergence.
+        bool reconciled = stagedNotActive == 0 &&
+            (!request.FullSync || activeDistinct == stagedDistinct);
         if (!reconciled)
         {
             throw new InvalidOperationException(
                 $"Reconciliation failed for '{_tableName}': {stagedNotActive} staged SourceItemId(s) are not active " +
-                $"in the target and {activeNotStaged} active target SourceItemId(s) were not staged " +
+                $"in the target and distinct active/staged counts differ ({activeDistinct} active vs {stagedDistinct} staged) " +
                 $"(fullSync={request.FullSync}, itemsRead={totalItems}, updated={updated}, inserted={inserted}, " +
                 $"softDeleted={softDeleted}). Rolling back apply and checkpoint.");
         }
@@ -1162,11 +1244,7 @@ END";
     /// </summary>
     private async Task EnsureRetentionIndexAsync(CancellationToken cancellationToken)
     {
-        string indexName = $"IX_{_tableName}_Retention";
-        if (indexName.Length > 128)
-        {
-            indexName = indexName[..128];
-        }
+        string indexName = TruncateIndexName($"IX_{_tableName}_Retention");
 
         await using SqlCommand check = CreateCommand();
         check.CommandText = @"
@@ -1193,11 +1271,7 @@ WHERE object_id = OBJECT_ID(@tableName) AND name = @indexName";
 
     private async Task EnsureSourceItemIdIndexAsync(CancellationToken cancellationToken)
     {
-        string indexName = $"IX_{_tableName}_{SyncColumns.SourceItemId}";
-        if (indexName.Length > 128)
-        {
-            indexName = indexName[..128];
-        }
+        string indexName = TruncateIndexName($"IX_{_tableName}_{SyncColumns.SourceItemId}");
 
         // Inspect any existing index of this name: a pre-existing non-unique
         // index (older builds) is left untouched with a loud warning rather
@@ -1249,9 +1323,46 @@ WHERE object_id = OBJECT_ID(@tableName) AND name = @indexName";
         }
     }
 
+    /// <summary>
+    /// Destroys the current pooled session (releasing any lock it holds) and
+    /// reopens a fresh session, reacquiring the sync lock if this store held
+    /// it. Best-effort: failures are logged, never thrown.
+    /// </summary>
+    private async Task RecoverSessionAfterLockReleaseFailureAsync()
+    {
+        try
+        {
+            ClearConnectionPool();
+            if (_connection.State != ConnectionState.Open)
+            {
+                await _connection.OpenAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            else
+            {
+                _connection.Close();
+                await _connection.OpenAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+
+            if (_syncLockHeld)
+            {
+                _syncLockHeld = false;
+                await AcquireSyncLockAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+        catch (Exception recoverEx)
+        {
+            Logger.LogError("[EnsureMetadata] Session recovery after schema-lock failure failed", recoverEx);
+        }
+    }
+
     private async Task<int> AcquireAppLockAsync(string resource, int lockTimeoutMs, CancellationToken cancellationToken)
     {
         await using SqlCommand command = CreateCommand();
+        if (lockTimeoutMs > 0)
+        {
+            // The command must outlive the lock wait, or it times out first.
+            command.CommandTimeout = Math.Max(_commandTimeoutSeconds, (lockTimeoutMs / 1000) + 30);
+        }
         command.CommandText = @"
 DECLARE @result int;
 EXEC @result = sp_getapplock
@@ -1285,6 +1396,25 @@ SELECT @result;";
             : _commandTimeoutSeconds;
         command.Transaction = transaction;
         return command;
+    }
+
+    /// <summary>
+    /// Bounds an index name to SQL Server's 128-char limit without collisions:
+    /// overlong names keep a short prefix plus a hash suffix, so distinct
+    /// long table names never truncate to the same index name.
+    /// </summary>
+    internal static string TruncateIndexName(string indexName)
+    {
+        ArgumentNullException.ThrowIfNull(indexName);
+
+        if (indexName.Length <= 128)
+        {
+            return indexName;
+        }
+
+        string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(indexName)))[..8]
+            .ToLowerInvariant();
+        return $"{indexName[..119]}_{hash}";
     }
 
     private static string Escape(string identifier) => identifier.Replace("]", "]]", StringComparison.Ordinal);

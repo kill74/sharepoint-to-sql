@@ -265,13 +265,16 @@ public class RetryPolicy
         return null;
     }
 
-    private int CalculateBackoffDelay(int attempt)
+    internal int CalculateBackoffDelay(int attempt)
     {
         int exponentialDelay = _initialDelayMs * (int)Math.Pow(2, attempt - 1);
 
         int jitter = (int)(exponentialDelay * 0.1 * (Random.Shared.NextDouble() - 0.5) * 2);
 
-        return Math.Max(100, exponentialDelay + jitter);
+        // Cap at the same 5-minute ceiling applied to Retry-After delays:
+        // at configuration extremes (10s initial x 2^9) an uncapped delay
+        // would sleep for hours.
+        return Math.Min(300_000, Math.Max(100, exponentialDelay + jitter));
     }
 
 

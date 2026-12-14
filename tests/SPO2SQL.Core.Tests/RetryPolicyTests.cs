@@ -181,6 +181,15 @@ public class RetryPolicyTests
     }
 
     [Fact]
+    public void CalculateBackoffDelay_AtConfigExtremes_IsCappedAtFiveMinutes()
+    {
+        var policy = new RetryPolicy(maxRetries: 10, initialDelayMs: 10_000);
+
+        policy.CalculateBackoffDelay(1).Should().BeGreaterThan(0).And.BeLessThanOrEqualTo(300_000);
+        policy.CalculateBackoffDelay(10).Should().BeLessThanOrEqualTo(300_000);
+    }
+
+    [Fact]
     public void Constructor_WithInvalidMaxRetries_ThrowsArgumentException()
     {
         var act = () => new RetryPolicy(maxRetries: 0);

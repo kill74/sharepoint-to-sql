@@ -95,6 +95,18 @@ public class SqlConnectionFactoryTests
         credential.LastScopes.Should().BeEquivalentTo(["https://database.windows.net/.default"]);
     }
 
+    [Fact]
+    public void TruncateIndexName_LongNamesDifferingOnlyAtEnd_StayDistinctAndBounded()
+    {
+        string prefix = new string('t', 124);
+        string first = SqlSyncStore.TruncateIndexName($"IX_{prefix}A_Retention");
+        string second = SqlSyncStore.TruncateIndexName($"IX_{prefix}B_Retention");
+
+        first.Length.Should().BeLessThanOrEqualTo(128);
+        second.Length.Should().BeLessThanOrEqualTo(128);
+        first.Should().NotBe(second);
+    }
+
     [Theory]
     [InlineData("[nvarchar](MAX)", "nvarchar")]
     [InlineData("[nvarchar](100)", "nvarchar")]

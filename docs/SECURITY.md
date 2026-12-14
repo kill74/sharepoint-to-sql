@@ -262,6 +262,30 @@ only `{app, exitCode, message (truncated), timestampUtc}`. Delivery is
 best-effort (10s timeout, failures logged and swallowed) and never changes
 the process exit code.
 
+### Trust boundary for configuration
+
+Whoever can set this process's configuration (environment variables, CLI
+arguments, `appsettings*.json`, the XML mapping file, the certificate file)
+controls where it connects and where alerts go — that channel is trusted
+operator input, equivalent to code execution on the host. The startup
+policies in this guide (encryption enforcement, legacy-auth gate, webhook
+HTTPS-or-loopback) protect against *mistakes* in that configuration (a
+typo silently disabling encryption, a legacy credential used by habit),
+not against a hostile actor who already controls the host's environment.
+Protect the env files and scheduled-task definitions like code.
+
+### App-only certificate renewal
+
+1. Create the new certificate (same pattern as the original enrollment) and
+   add it as an *additional* credential on the app registration — both certs
+   are valid during overlap.
+2. Deploy the new PFX (0600, owned by the service account) and point
+   `SPO2SQL_SharePoint__CertificatePath` at it; run `--validate-only`.
+3. Confirm a successful run (watch for the 30-day expiry warning to disappear).
+4. Remove the old credential from the app registration after the new one is
+   proven. Never let the old cert lapse first: startup rejects expired
+   certificates, so an unrotated cert is an outage, not a warning.
+
 ## Credential Rotation
 
 ### Rotation Schedule

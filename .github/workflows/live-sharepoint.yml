@@ -50,7 +50,7 @@ jobs:
           chmod 600 "$RUNNER_TEMP/spo2sql-live.pfx"
 
       - name: Restore
-        run: dotnet restore tests/SPO2SQL.LiveTests/SPO2SQL.LiveTests.csproj
+        run: dotnet restore tests/SPO2SQL.LiveTests/SPO2SQL.LiveTests.csproj --locked-mode
 
       - name: Run live smoke tests
         env:

@@ -12,6 +12,10 @@
 
   function applyTheme(theme) {
     root.setAttribute('data-theme', theme);
+    var toggleButton = document.getElementById('theme-toggle');
+    if (toggleButton) {
+      toggleButton.setAttribute('aria-pressed', theme === 'light' ? 'true' : 'false');
+    }
   }
 
   var saved = storedTheme();
@@ -39,6 +43,8 @@
 
       var text = code.textContent;
       var done = function () {
+        var status = document.getElementById('copy-status');
+        if (status) { status.textContent = 'Copied to clipboard'; }
         button.textContent = 'Copied';
         button.classList.add('copied');
         window.setTimeout(function () {
@@ -63,8 +69,10 @@
     area.style.opacity = '0';
     document.body.appendChild(area);
     area.select();
-    try { document.execCommand('copy'); done(); } catch (e) { /* no-op */ }
+    var copied = false;
+    try { copied = document.execCommand('copy'); } catch (e) { copied = false; }
     document.body.removeChild(area);
+    if (copied) { done(); }
   }
 
   /* ---------- Active nav highlighting ---------- */
@@ -81,6 +89,7 @@
           var active = link.getAttribute('href') === '#' + entry.target.id;
           link.style.color = active ? 'var(--accent)' : '';
           link.style.textDecoration = active ? 'underline' : '';
+          if (active) { link.setAttribute('aria-current', 'true'); } else { link.removeAttribute('aria-current'); }
         });
       });
     }, { rootMargin: '-70px 0px -70% 0px' });

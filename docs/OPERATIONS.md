@@ -27,7 +27,10 @@ SPO2SQL_Sql__ConnectionString='...' ./SPO2SQL.Console --validate-only
 `--validate-only` validates options (including certificate loadability and
 expiry), parses the legacy XML and requires at least one active list, runs the
 SharePoint/SQL health checks, and verifies access to every configured list —
-without writing any data. Exit codes above apply.
+without writing any data. Exit codes above apply. It does **not** prove
+you hold DDL/schema rights on the SQL database, that mapped-field types match
+existing column types, or that the app identity can read item *data* (list
+access only) — first-run schema creation happens on the first real sync.
 
 ## Deployment
 
@@ -112,9 +115,13 @@ sample alert rules in `deployment/alerts/prometheus-rules.yaml`; the SQL above
 is also collected in `deployment/sql/monitoring-queries.sql`.
 For push-style alerting, set `Application:AlertWebhookUrl` (or
 `SPO2SQL_Application__AlertWebhookUrl`): any non-zero outcome POSTs a small
-JSON payload `{app, exitCode, message, timestampUtc}` (truncated message, no
-secrets) to Teams/Slack/PagerDuty/generic receivers. Alert delivery is
-best-effort with a 10s timeout and never changes the exit code.
+generic JSON payload `{app, exitCode, message, timestampUtc}` (message
+truncated to 2000 chars, ISO-8601 `O` timestamp, `application/json;
+charset=utf-8`) — adapt it in your integration endpoint for Teams/Slack/
+PagerDuty native shapes. Fires for run failures (exits 1–5) and pre-host
+configuration failures (exit 2); the interactive `--setup-secrets` helper
+never alerts. Delivery is best-effort with a 10s timeout, no redirects, and
+never changes the exit code.
 
 ## Canary procedure for new builds
 
@@ -127,6 +134,7 @@ best-effort with a 10s timeout and never changes the exit code.
 
 - **Application**: keep the previous publish folder; rollback = point the schedule at it. Schema changes are additive only (new columns/indexes), so an older binary works against a newer schema.
 - **Database**: destination tables are restored content; back them up on your normal SQL schedule.
+- **Retention is irreversible**: when `Sql:SoftDeleteRetentionDays > 0`, expired soft-deleted rows *and* `SyncRuns` history older than the window are hard-deleted. That same setting therefore also bounds history (`0` = keep forever). Back up before enabling it.
 - **Unique-index migration** (`deployment/sql/unique-sourceitemid-index.sql`) is destructive by design (it de-duplicates rows): take a backup first, test on a restored copy, and note that rolling back means restoring that backup.
 
 ## Configuration reference
@@ -143,6 +151,33 @@ production settings: `Application:DailyMode` (incremental vs full),
 `Application:JsonConsoleLogging` (structured logs for shippers),
 `Sql:SoftDeleteRetentionDays` (0 = keep soft-deleted rows forever),
 `Sql:SharePointPageSize` / `Sql:SqlBulkCopyBatchSize` (tune independently).
+
+## Incident playbooks
+
+- **Exit 3 (health checks)**: connectivity/credentials/permissions. Confirm
+  `SPO2SQL_SharePoint__*` and SQL encryption settings, check the cert is
+  loadable and unexpired, then `--validate-only` for the detailed error.
+- **Exit 4 (partial failure)**: the log and `SyncRuns` name the failing
+  list(s); successful lists already committed. Fix that list (mapping,
+  permissions, type drift from the error text) and re-run — replays are
+  idempotent. A repeated failure on the same list with a truncation or
+  conversion message usually means a SharePoint field changed type: check
+  the XML `datatype` or reset that destination table from backup.
+- **Exit 5 (already running)**: another invocation holds a list lock —
+  usually overlapping schedules. Nothing is wrong with the held run; align
+  the schedules if it repeats. Mixed runs (some lists synced, some held)
+  exit 0 with a warning and a summary count, and increment
+  `spo2sql.lists.lockheld`.
+- **Certificate expiry**: startup rejects expired certs (exit 2) and warns
+  within 30 days. Rotate per `docs/SECURITY.md` (add new credential to the
+  app registration first, deploy the new PFX, then remove the old one).
+- **SharePoint throttling (429s in logs)**: lower
+  `Application:MaxParallelLists` and/or `Sql:SharePointPageSize`, keep
+  retries enabled (Retry-After is honoured).
+- **SQL down mid-run**: in-flight lists roll back (checkpoint unchanged) and
+  the run exits 4 (or 1 if it never got started); history recording is
+  best-effort and may be missing for that window — the exit code and logs
+  are the source of truth until SQL returns.
 
 ## Credential rotation
 

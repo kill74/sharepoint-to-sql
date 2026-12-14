@@ -12,6 +12,11 @@ on:
 permissions:
   contents: write
 
+# One release run per tag at a time (re-runs queue; create is idempotent).
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   publish:
     name: Publish (${{ matrix.rid }})
@@ -37,7 +42,10 @@ jobs:
           dotnet-version-file: global.json
 
       - name: Restore
-        run: dotnet restore SPO2SQL.sln
+        run: dotnet restore SPO2SQL.sln --locked-mode
+
+      - name: Audit NuGet packages
+        run: dotnet restore SPO2SQL.sln --force /p:NuGetAudit=true /p:NuGetAuditMode=all /p:NuGetAuditLevel=moderate
 
       - name: Build and test
         run: |

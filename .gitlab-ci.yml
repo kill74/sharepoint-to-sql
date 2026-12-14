@@ -23,7 +23,7 @@ cache:
     - ~/.nuget/packages/
 
 before_script:
-  - dotnet restore
+  - dotnet restore --locked-mode
 
 build:
   stage: build

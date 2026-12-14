@@ -19,6 +19,7 @@
   <meta name="color-scheme" content="dark light">
   <title>SPO2SQL — SharePoint Online to SQL Server sync</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%235eead4'/%3E%3Ctext x='16' y='22' font-size='15' font-weight='bold' text-anchor='middle' fill='%2305121b' font-family='Arial'%3ES2%3C/text%3E%3C/svg%3E">
+  <script>try{var t=localStorage.getItem("spo2sql-theme");if(t==="light"||t==="dark"){document.documentElement.setAttribute("data-theme",t);}else if(window.matchMedia("(prefers-color-scheme: light)").matches){document.documentElement.setAttribute("data-theme","light");}}catch(e){}</script>
   <link rel="stylesheet" href="assets/style.css">
   <script src="assets/script.js" defer></script>
 </head>
@@ -50,7 +51,7 @@
     </div>
   </header>
 
-  <main id="main">
+  <main id="main" tabindex="-1">
     <!-- Hero -->
     <section class="hero" id="top">
       <div class="wrap hero-inner">
@@ -192,7 +193,7 @@
         </div>
 
         <h3 class="subhead">Repository layout</h3>
-        <div class="tree" role="img" aria-label="Repository directory structure">
+        <div class="tree">
 <pre><code>src/
   SPO2SQL.Console/     Host, options, startup, health checks
   SPO2SQL.Core/
@@ -223,7 +224,7 @@ docs/                  Configuration, security, performance notes</code></pre>
             <span class="step-num">1</span>
             <div>
               <h3>Restore, build and test</h3>
-              <div class="code-block"><button class="copy-button" type="button" aria-label="Copy commands">Copy</button><pre><code>dotnet restore SPO2SQL.sln
+              <div class="code-block"><button class="copy-button" type="button" aria-label="Copy build commands">Copy</button><pre><code>dotnet restore SPO2SQL.sln
 dotnet build SPO2SQL.sln --no-restore -warnaserror
 dotnet test SPO2SQL.sln --filter "FullyQualifiedName!~IntegrationTests&FullyQualifiedName!~LiveTests"
 dotnet format SPO2SQL.sln --verify-no-changes --no-restore</code></pre></div>
@@ -234,7 +235,7 @@ dotnet format SPO2SQL.sln --verify-no-changes --no-restore</code></pre></div>
             <span class="step-num">2</span>
             <div>
               <h3>Supply secrets outside source control</h3>
-              <div class="code-block"><button class="copy-button" type="button" aria-label="Copy commands">Copy</button><pre><code>export SPO2SQL_SharePoint__TenantId="..."
+              <div class="code-block"><button class="copy-button" type="button" aria-label="Copy build commands">Copy</button><pre><code>export SPO2SQL_SharePoint__TenantId="..."
 export SPO2SQL_SharePoint__ClientId="..."
 export SPO2SQL_SharePoint__CertificatePath="/secure/spo2sql.pfx"
 export SPO2SQL_Sql__ConnectionString="Server=...;Encrypt=true;TrustServerCertificate=false;"</code></pre></div>
@@ -245,7 +246,7 @@ export SPO2SQL_Sql__ConnectionString="Server=...;Encrypt=true;TrustServerCertifi
             <span class="step-num">3</span>
             <div>
               <h3>Run the sync</h3>
-              <div class="code-block"><button class="copy-button" type="button" aria-label="Copy command">Copy</button><pre><code>dotnet run --project src/SPO2SQL.Console/SPO2SQL.Console.csproj</code></pre></div>
+              <div class="code-block"><button class="copy-button" type="button" aria-label="Copy run command">Copy</button><pre><code>dotnet run --project src/SPO2SQL.Console/SPO2SQL.Console.csproj</code></pre></div>
               <p><code>Application:DailyMode</code> selects incremental (<code>true</code>) or full current-time (<code>false</code>) mode. Exit codes: <code>0</code> success, <code>1</code> generic failure, <code>2</code> configuration invalid, <code>3</code> health-check failure, <code>4</code> partial failure, <code>5</code> already running. Pre-flight with <code>--validate-only</code> (no writes).</p>
             </div>
           </li>
@@ -410,5 +411,6 @@ export SPO2SQL_Sql__ConnectionString="Server=...;Encrypt=true;TrustServerCertifi
       <p class="footer-note">Built with .NET 10. Docs deployed with GitHub Actions.</p>
     </div>
   </footer>
+  <p class="sr-only" role="status" aria-live="polite" id="copy-status"></p>
 </body>
 </html>

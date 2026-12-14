@@ -376,3 +376,6 @@ FodyWeavers.xsd
 _site/
 .jekyll-cache/
 .jekyll-metadata
+
+# ATLAS readiness audit artifacts (local only)
+.readiness/

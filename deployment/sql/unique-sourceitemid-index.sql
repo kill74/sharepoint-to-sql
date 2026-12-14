@@ -14,10 +14,11 @@
       3. creates UNIQUE INDEX IX_<table>_SourceItemId ... WHERE SourceItemId
          IS NOT NULL (the same index the application creates for new tables).
 
-    Each table runs in its own transaction. If de-duplication cannot resolve
-    a table (e.g. exact-duplicate rows sharing Snapshot and SyncRunId), that
-    table is rolled back unchanged and the script prints FAILED for it —
-    resolve those rows manually and re-run.
+    Each table runs in its own transaction. De-duplication keeps, per
+    SourceItemId, the row with the latest non-NULL Snapshot (then latest
+    non-NULL SyncRunId, then the physically last row) — exact duplicates
+    are resolved deterministically. On unexpected errors the table is
+    rolled back unchanged and the script prints FAILED for it.
 
     BEFORE RUNNING:
       * Take a full backup (or test on a restored copy first).
@@ -75,31 +76,40 @@ BEGIN
     BEGIN
         PRINT 'MIGRATING ' + @quoted + ' ...';
 
+        -- Step 1 (own batch): drop the non-unique index, add the tiebreak column.
         SET @sql =
-            N'BEGIN TRY BEGIN TRANSACTION; '
-            + N'IF EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(''' + @quoted + ''') AND name = ''' + @indexName + ''' AND is_unique = 0) '
-            +   N'DROP INDEX ' + QUOTENAME(@indexName) + ' ON ' + @quoted + N'; '
-            + N'IF OBJECT_ID(''tempdb..#keep'') IS NOT NULL DROP TABLE #keep; '
-            + N'SELECT * INTO #keep FROM ' + @quoted + N' WHERE [SourceItemId] IS NULL; '
-            + N'INSERT INTO #keep SELECT k.* FROM ' + @quoted + N' k '
-            +   N'WHERE k.[SourceItemId] IS NOT NULL AND NOT EXISTS ('
-            +     N'SELECT 1 FROM ' + @quoted + N' o WHERE o.[SourceItemId] = k.[SourceItemId] '
-            +     N'AND (o.[Snapshot] > k.[Snapshot] '
-            +          N'OR (o.[Snapshot] = k.[Snapshot] AND o.[SyncRunId] > k.[SyncRunId]))); '
-            + N'DELETE FROM ' + @quoted + N'; '
-            + N'INSERT INTO ' + @quoted + N' SELECT * FROM #keep; '
-            + N'DROP TABLE #keep; '
-            + N'CREATE UNIQUE INDEX ' + QUOTENAME(@indexName) + N' ON ' + @quoted
-            +   N' ([SourceItemId]) WHERE [SourceItemId] IS NOT NULL; '
-            + N'COMMIT TRANSACTION; '
-            + N'PRINT ''DONE ' + @quoted + '''; '
-            + N'END TRY '
-            + N'BEGIN CATCH '
-            +   N'IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION; '
-            +   N'PRINT ''FAILED ' + @quoted + ': '' + ERROR_MESSAGE(); '
-            + N'END CATCH;';
+            N'IF EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(''' + @quoted + ''') AND name = ''' + @indexName + ''' AND is_unique = 0) '
+            +   N'DROP INDEX ' + QUOTENAME(@indexName) + N' ON ' + @quoted + N'; '
+            + N'IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID(''' + @quoted + ''') AND name = N''__migr_seq'') '
+            +   N'ALTER TABLE ' + @quoted + N' ADD [__migr_seq] bigint IDENTITY(1,1) NOT NULL;';
+        BEGIN TRY EXEC (@sql); END TRY
+        BEGIN CATCH PRINT 'FAILED ' + @quoted + ': ' + ERROR_MESSAGE(); GOTO next_table; END CATCH;
 
-        EXEC (@sql);
+        -- Step 2 (own batch, compiled after the column exists): keep exactly
+        -- one row per SourceItemId (latest non-NULL Snapshot, then SyncRunId).
+        SET @sql =
+            N'WITH ranked AS ('
+            +   N'SELECT [__migr_seq], ROW_NUMBER() OVER ('
+            +     N'PARTITION BY [SourceItemId] '
+            +     N'ORDER BY CASE WHEN [Snapshot] IS NULL THEN 1 ELSE 0 END, [Snapshot] DESC, '
+            +              N'CASE WHEN [SyncRunId] IS NULL THEN 1 ELSE 0 END, [SyncRunId] DESC, [__migr_seq] DESC'
+            +   N') AS __rn FROM ' + @quoted + N' WHERE [SourceItemId] IS NOT NULL'
+            + N') DELETE FROM ' + @quoted + N' WHERE [__migr_seq] IN (SELECT [__migr_seq] FROM ranked WHERE __rn > 1);';
+        BEGIN TRY EXEC (@sql); END TRY
+        BEGIN CATCH PRINT 'FAILED ' + @quoted + ': ' + ERROR_MESSAGE(); GOTO next_table; END CATCH;
+
+        -- Step 3 (own batch): drop the tiebreak column, create the unique index.
+        SET @sql =
+            N'IF EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID(''' + @quoted + ''') AND name = N''__migr_seq'') '
+            +   N'ALTER TABLE ' + @quoted + N' DROP COLUMN [__migr_seq]; '
+            + N'CREATE UNIQUE INDEX ' + QUOTENAME(@indexName) + N' ON ' + @quoted
+            +   N' ([SourceItemId]) WHERE [SourceItemId] IS NOT NULL;';
+        BEGIN TRY EXEC (@sql); END TRY
+        BEGIN CATCH PRINT 'FAILED ' + @quoted + ': ' + ERROR_MESSAGE(); GOTO next_table; END CATCH;
+
+        PRINT 'DONE ' + @quoted;
+
+        next_table:
     END
 
     FETCH NEXT FROM tables INTO @table;

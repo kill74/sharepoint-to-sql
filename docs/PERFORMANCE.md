@@ -83,3 +83,13 @@ specific hot method that actually shows up.
   tenant throttling behaviour.
 - SQL Server memory and max degree of parallelism are server-side settings; set
   them based on the instance's workload rather than in the client.
+
+## Open probe: CSOM context retention (unverified)
+
+Each list uses one long-lived `ClientContext` for all its pages, and CSOM
+retains loaded object trees. Whether that retention grows memory linearly
+with list size on very large lists (~1M items) is **not verified** — it needs
+a live-tenant run against a large list while watching retained heap
+(`dotnet-counters monitor System.Runtime` / `dotnet-gcdump`). If retained
+size grows with pages read, the fix is to recreate the context periodically
+(e.g. every N pages) — do not change this blind; measure first.

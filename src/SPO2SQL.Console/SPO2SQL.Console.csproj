@@ -6,6 +6,8 @@
     <AssemblyName>SPO2SQL.Console</AssemblyName>
     <StartupObject>SPO2SQL.Program</StartupObject>
     <UserSecretsId>spo2sql-modernization-secrets</UserSecretsId>
+    <!-- CA1848: host deliberately uses ILogger extensions (Logger bridge in Core is string-based by design).
+         CA1000: SyncMetrics/SyncTracing static members are the telemetry surface. -->
     <NoWarn>$(NoWarn);CA1848;CA1000</NoWarn>
   </PropertyGroup>
 

@@ -3,6 +3,8 @@
   <PropertyGroup>
     <RootNamespace>SPO2SQL</RootNamespace>
     <AssemblyName>SPO2SQL.Core</AssemblyName>
+    <!-- Shipped as part of the application bundles only; not a NuGet contract. -->
+    <IsPackable>false</IsPackable>
   </PropertyGroup>
 
   <ItemGroup>

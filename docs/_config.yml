@@ -1,0 +1,23 @@
+# GitHub Pages site for SPO2SQL.
+#
+# The landing page is the hand-written docs/index.html (copied verbatim).
+# All Markdown under docs/ is rendered by Jekyll with the minimal theme so
+# the guides (operations runbook, security, performance, configuration...)
+# are readable as web pages, not raw Markdown.
+title: SPO2SQL
+description: SharePoint Online to SQL Server synchronizer — .NET 10 console service with transactional, checkpointed sync.
+
+theme: jekyll-theme-minimal
+
+markdown: kramdown
+highlighter: rouge
+
+plugins:
+  - jekyll-optional-front-matter
+  - jekyll-relative-links
+  - jekyll-readme-index
+
+# Custom landing page assets are referenced explicitly from index.html.
+exclude:
+  - Gemfile
+  - Gemfile.lock

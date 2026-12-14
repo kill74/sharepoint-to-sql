@@ -1,0 +1,159 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, master, develop ]
+  pull_request:
+    branches: [ main, master ]
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_NOLOGO: true
+
+jobs:
+  build:
+    name: Build & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest ]
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET 10.0
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Cache NuGet packages
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', '**/Directory.Build.props', '**/Directory.Packages.props', 'global.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Restore dependencies
+        run: dotnet restore
+
+      - name: Build
+        run: dotnet build --no-restore -warnaserror
+
+      - name: Check formatting
+        run: dotnet format --verify-no-changes --no-restore
+
+      - name: Run tests with coverage
+        run: dotnet test --no-build --collect:"XPlat Code Coverage" --results-directory:./TestResults/ --filter "FullyQualifiedName!~IntegrationTests&FullyQualifiedName!~LiveTests"
+
+      - name: Upload coverage reports
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: coverage-reports-${{ matrix.os }}
+          path: ./TestResults/
+          retention-days: 14
+
+      # Per-assembly coverage ratchet. Cobertura files overlap (every test
+      # project emits Core coverage), so lines are merged per package by
+      # (package-relative file) + line number, counting class-level lines
+      # only. Thresholds are ratchets just below the observed merged rates
+      # (Core ~27%, Console ~19% at introduction); raise, never lower.
+      # The gate fails closed: a missing package or empty report is an error.
+      - name: Enforce per-assembly line coverage
+        shell: pwsh
+        run: |
+          $thresholds = @{ 'SPO2SQL.Core' = 25; 'SPO2SQL.Console' = 15 }
+          $files = @(Get-ChildItem -Recurse -Filter '*.cobertura.xml' TestResults)
+          if ($files.Count -eq 0) { throw "No coverage reports found; refusing to pass an empty gate." }
+          $merged = @{}
+          foreach ($file in $files) {
+            [xml]$xml = Get-Content $file.FullName
+            foreach ($pkg in @($xml.coverage.packages.package)) {
+              if ($null -eq $pkg) { continue }
+              $pkgName = [string]$pkg.name
+              if ([string]::IsNullOrWhiteSpace($pkgName)) { continue }
+              $m = if ($merged.ContainsKey($pkgName)) { $merged[$pkgName] } else { @{} }
+              foreach ($cls in @($pkg.classes.class)) {
+                if ($null -eq $cls -or $null -eq $cls.lines) { continue }
+                $fn = ([string]$cls.filename -replace '\\', '/')
+                $prefix = "$pkgName/"
+                if ($fn.StartsWith($prefix)) { $fn = $fn.Substring($prefix.Length) }
+                foreach ($line in @($cls.lines.line)) {
+                  if ($null -eq $line) { continue }
+                  $key = "${fn}:$($line.number)"; $hits = [int]$line.hits
+                  if (-not $m.ContainsKey($key) -or $hits -gt $m[$key]) { $m[$key] = $hits }
+                }
+              }
+              $merged[$pkgName] = $m
+            }
+          }
+          foreach ($required in $thresholds.Keys) {
+            if (-not $merged.ContainsKey($required) -or $merged[$required].Count -eq 0) {
+              throw "No coverage data for required package '$required'; refusing to pass an empty gate."
+            }
+          }
+          foreach ($name in $merged.Keys) {
+            $valid = $merged[$name].Count
+            $covered = @($merged[$name].Values | Where-Object { $_ -gt 0 }).Count
+            $rateRaw = if ($valid) { 100.0 * $covered / $valid } else { 0 }
+            Write-Host "$name : $covered/$valid = $([math]::Round($rateRaw, 1))% (threshold $($thresholds[$name])%)"
+            if ($thresholds.ContainsKey($name) -and $rateRaw -lt $thresholds[$name]) { throw "$name coverage $([math]::Round($rateRaw, 1))% is below the ratchet threshold." }
+          }
+
+      - name: Audit NuGet packages
+        run: dotnet restore --force /p:NuGetAudit=true /p:NuGetAuditMode=all /p:NuGetAuditLevel=moderate
+
+  integration:
+    name: Integration tests (SQL Server)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET 10.0
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore
+
+      - name: Build
+        run: dotnet build --no-restore -warnaserror
+
+      - name: Start SQL Server
+        run: |
+          docker run -d --name sqlserver \
+            -e ACCEPT_EULA=Y \
+            -e MSSQL_SA_PASSWORD='Spo2Sql!Test2026' \
+            -p 1433:1433 \
+            mcr.microsoft.com/mssql/server:2022-latest@sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff
+
+      - name: Wait for SQL Server
+        run: |
+          for i in $(seq 1 60); do
+            if docker exec sqlserver /opt/mssql-tools18/bin/sqlcmd \
+              -S localhost -U sa -P 'Spo2Sql!Test2026' -C -Q "SELECT 1" > /dev/null 2>&1; then
+              echo "SQL Server is ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "SQL Server did not become ready" >&2
+          docker logs sqlserver
+          exit 1
+
+      - name: Run integration tests
+        env:
+          SPO2SQL_TEST_SQL_CONNECTION: 'Server=localhost,1433;Database=master;User Id=sa;Password=Spo2Sql!Test2026;TrustServerCertificate=true;Encrypt=true'
+        run: dotnet test tests/SPO2SQL.IntegrationTests/SPO2SQL.IntegrationTests.csproj --no-build

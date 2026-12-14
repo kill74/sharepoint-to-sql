@@ -1,0 +1,52 @@
+name: "CodeQL"
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  schedule:
+    - cron: '0 0 * * 0'
+  workflow_dispatch:
+
+jobs:
+  analyze:
+    name: Analyze
+    # Ubuntu: the windows-latest job sat queued with no runner for 35+ minutes
+    # (and historically produced multi-thousand-hour stuck runs).
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET 10.0
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+        with:
+          languages: csharp
+          # Security suite only. The quality suite's diagnostics (e.g.
+          # CA1873 logging findings) duplicate the Roslyn analyzers already
+          # enforced locally with warnings-as-errors, and were failing this
+          # job on style findings rather than security issues.
+          queries: security-extended
+
+      - name: Build
+        run: |
+          dotnet restore
+          dotnet build --no-restore -warnaserror
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+        with:
+          category: "/language:csharp"

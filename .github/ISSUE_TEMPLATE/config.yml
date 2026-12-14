@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation site
+    url: https://kill74.github.io/sharepoint-to-sql/
+    about: Guides for configuration, operations, security and performance.
+  - name: Operations runbook
+    url: https://github.com/kill74/sharepoint-to-sql/blob/master/docs/OPERATIONS.md
+    about: Exit codes, deployment, monitoring and troubleshooting guidance.

@@ -1,0 +1,129 @@
+name: Release
+
+# Push a tag like v2.2.0 to build per-RID publish bundles and attach them to
+# a GitHub release. The application is framework-dependent: the target host
+# needs the .NET 10 runtime. See docs/OPERATIONS.md for deployment steps.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Publish (${{ matrix.rid }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write       # OIDC for Sigstore-backed build provenance
+      attestations: write   # persist provenance to the GitHub attestations API
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [linux-x64, linux-arm64, win-x64]
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET 10.0
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore
+        run: dotnet restore SPO2SQL.sln
+
+      - name: Build and test
+        run: |
+          dotnet build SPO2SQL.sln --no-restore -c Release -warnaserror
+          dotnet test SPO2SQL.sln --no-build -c Release --filter "FullyQualifiedName!~IntegrationTests&FullyQualifiedName!~LiveTests"
+
+      # No --no-restore here: publish must restore RID-specific assets
+      # (NETSDK1047 otherwise after the framework-neutral restore above).
+      # Version is stamped from the tag (v2.2.0 -> 2.2.0) so the assembly
+      # informational version always matches the release.
+      - name: Publish
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: |
+          VERSION="${RELEASE_VERSION#v}"
+          FILE_VERSION="${VERSION%%-*}"  # FileVersion must be numeric (strip any prerelease suffix)
+          dotnet publish src/SPO2SQL.Console/SPO2SQL.Console.csproj \
+            -c Release -r ${{ matrix.rid }} --self-contained false \
+            -p:Version="$VERSION" -p:FileVersion="$FILE_VERSION" -p:InformationalVersion="$VERSION" \
+            -o "publish/${{ matrix.rid }}"
+
+      # SPDX SBOM (Microsoft SBOM tool, pinned) generated inside the publish
+      # folder so it ships in the bundle as _manifest/.
+      - name: Generate SBOM
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+          # sbom-tool ships on .NET 8; the runner only has .NET 10 installed.
+          DOTNET_ROLL_FORWARD: LatestMajor
+        run: |
+          dotnet tool install --global Microsoft.Sbom.DotNetTool --version 4.1.13
+          export PATH="$PATH:$HOME/.dotnet/tools"
+          sbom-tool generate -b "publish/${{ matrix.rid }}" -bc . \
+            -pn SPO2SQL -pv "${RELEASE_VERSION#v}" \
+            -ps "kill74" -nsb "https://github.com/kill74/sharepoint-to-sql"
+
+      - name: Bundle
+        run: |
+          cd publish/${{ matrix.rid }}
+          zip -r ../../spo2sql-${{ matrix.rid }}.zip . -x '*.pdb'
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: spo2sql-${{ matrix.rid }}.zip
+
+      - name: Upload bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: spo2sql-${{ matrix.rid }}
+          path: spo2sql-${{ matrix.rid }}.zip
+          retention-days: 30
+
+  release:
+    name: GitHub release
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Download bundles
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          cd artifacts
+          sha256sum *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "Release ${GITHUB_REF_NAME} already exists; uploading assets with --clobber."
+            gh release upload "${GITHUB_REF_NAME}" artifacts/*.zip artifacts/SHA256SUMS.txt --clobber --repo "${GITHUB_REPOSITORY}"
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              --title "${GITHUB_REF_NAME}" \
+              --generate-notes \
+              artifacts/*.zip artifacts/SHA256SUMS.txt \
+              --repo "${GITHUB_REPOSITORY}"
+          fi

@@ -1,0 +1,43 @@
+# SPO2SQL — sample Prometheus alert rules.
+#
+# SPO2SQL is a run-to-completion scheduled job, not a long-running service:
+# export its OpenTelemetry metrics via OTLP to your collector and convert to
+# Prometheus exposition (e.g. otelcol prometheus exporter, which turns
+# "spo2sql.checkpoint.age" into spo2sql_checkpoint_age_seconds), or alert on
+# the SQL monitoring queries in deployment/sql/monitoring-queries.sql.
+# Adjust thresholds to your sync interval (example: daily).
+
+groups:
+  - name: spo2sql
+    rules:
+      - alert: Spo2SqlCheckpointStale
+        expr: |
+          max by (spo2sql_list) (
+            spo2sql_checkpoint_age_seconds
+          ) > 90000  # 25h for a daily sync — set to ~2x your interval
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "SPO2SQL checkpoint stale for list {{ $labels.spo2sql_list }}"
+          description: "No successful sync advanced the checkpoint within the expected window. Check SyncRuns in SQL (deployment/sql/monitoring-queries.sql)."
+
+      - alert: Spo2SqlSyncFailures
+        expr: |
+          increase(spo2sql_lists_failed_total[26h]) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "SPO2SQL list sync failed for {{ $labels.spo2sql_list }}"
+          description: "A list failed to synchronize. Successful lists still commit; fix the failing list and re-run (exit code 4 = partial failure, 3 = health checks)."
+
+      - alert: Spo2SqlNoMetrics
+        expr: |
+          absent(spo2sql_sync_duration_seconds_count)
+        for: 26h
+        labels:
+          severity: warning
+        annotations:
+          summary: "SPO2SQL has not reported metrics within the expected window"
+          description: "The scheduled run may not be executing at all. Verify the timer/schedule and the OTLP endpoint."

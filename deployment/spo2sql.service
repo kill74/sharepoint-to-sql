@@ -1,0 +1,52 @@
+[Unit]
+Description=SPO2SQL SharePoint to SQL synchronizer (one-shot run)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=spo2sql
+Group=spo2sql
+WorkingDirectory=/opt/spo2sql
+# Required (no '-' prefix): a missing env file must fail loudly, not start
+# with empty configuration. Restrict to chmod 600, owned by spo2sql.
+EnvironmentFile=/etc/spo2sql/spo2sql.env
+ExecStart=/opt/spo2sql/SPO2SQL.Console
+# Run-to-completion job: never auto-restart. Schedule with spo2sql.timer,
+# or start manually with `systemctl start spo2sql.service`.
+Restart=no
+# Allow graceful rollback of an in-flight list. MUST exceed
+# Application:ShutdownTimeoutSeconds (env example sets 300; cap is 3600) —
+# systemd SIGKILLs at this deadline, so raising the app budget without
+# raising this value has no effect.
+TimeoutStopSec=320
+UMask=0077
+
+# Sandbox hardening for a read-only-config, journal-logging one-shot job.
+# The app writes nothing to disk (logs go to the journal via stdout/stderr);
+# it only reads /opt/spo2sql + /etc/spo2sql (env file + .pfx).
+ProtectSystem=strict
+ReadOnlyPaths=/opt/spo2sql /etc/spo2sql
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=yes
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=spo2sql
+
+[Install]
+WantedBy=multi-user.target

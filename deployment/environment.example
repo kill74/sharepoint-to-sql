@@ -1,0 +1,30 @@
+# SPO2SQL environment configuration — copy to /etc/spo2sql/spo2sql.env,
+# fill in real values, and restrict permissions (chmod 600, owned by the
+# service user). Never commit the filled-in file.
+
+# App-only authentication (recommended)
+SPO2SQL_SharePoint__SiteUrl=https://your-tenant.sharepoint.com
+SPO2SQL_SharePoint__TenantId=00000000-0000-0000-0000-000000000000
+SPO2SQL_SharePoint__ClientId=00000000-0000-0000-0000-000000000000
+SPO2SQL_SharePoint__CertificatePath=/etc/spo2sql/spo2sql.pfx
+SPO2SQL_SharePoint__CertificatePassword=
+
+# SQL Server
+SPO2SQL_Sql__ConnectionString=Server=sql01;Database=SPO2SQL;Encrypt=true;TrustServerCertificate=false;Integrated Security=true;
+
+# Optional tuning (defaults shown)
+#SPO2SQL_Application__DailyMode=true
+#SPO2SQL_Application__MaxParallelLists=8
+#SPO2SQL_Sql__SharePointPageSize=500
+#SPO2SQL_Sql__SqlBulkCopyBatchSize=500
+#SPO2SQL_Sql__SoftDeleteRetentionDays=0
+#SPO2SQL_Application__JsonConsoleLogging=true
+#SPO2SQL_Application__AllowLegacyAuthentication=false
+#SPO2SQL_Application__AlertWebhookUrl=https://hooks.example.test/spo2sql
+#SPO2SQL_Sql__UseAzureIdentity=false
+#SPO2SQL_Sql__ApplyCommandTimeoutSeconds=300
+#SPO2SQL_Application__ShutdownTimeoutSeconds=300
+#SPO2SQL_Sql__AllowEmptyFullSync=false
+#SPO2SQL_Application__LegacyConfigPath=XmlConfig/UserConfig.xml
+#SPO2SQL_SharePoint__TimeoutSeconds=120
+#SPO2SQL_SharePoint__MaxRetries=3

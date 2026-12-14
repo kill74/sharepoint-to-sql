@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="SPO2SQL — a .NET 10 console service that replicates SharePoint Online list data into SQL Server.">
+  <meta name="theme-color" content="#0b1220">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="SPO2SQL — SharePoint Online to SQL Server sync">
+  <meta property="og:description" content="Streaming, transactional, checkpointed replication of SharePoint Online lists into SQL Server. Built for unattended scheduled runs.">
+  <meta property="og:url" content="https://kill74.github.io/sharepoint-to-sql/">
+  <meta property="og:image" content="https://kill74.github.io/sharepoint-to-sql/assets/social-preview.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="SPO2SQL — SharePoint Online to SQL Server sync">
+  <meta name="twitter:description" content="Streaming, transactional, checkpointed replication of SharePoint Online lists into SQL Server.">
+  <meta name="twitter:image" content="https://kill74.github.io/sharepoint-to-sql/assets/social-preview.png">
+  <meta name="color-scheme" content="dark light">
+  <title>SPO2SQL — SharePoint Online to SQL Server sync</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%235eead4'/%3E%3Ctext x='16' y='22' font-size='15' font-weight='bold' text-anchor='middle' fill='%2305121b' font-family='Arial'%3ES2%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="assets/style.css">
+  <script src="assets/script.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="#top" aria-label="SPO2SQL home">
+        <span class="brand-mark" aria-hidden="true">S2</span>
+        <span class="brand-name">SPO<span>2</span>SQL</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <a href="#capabilities">Capabilities</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#quickstart">Quick start</a>
+        <a href="#configuration">Configuration</a>
+        <a href="#performance">Performance</a>
+        <a href="#docs">Docs</a>
+      </nav>
+
+      <div class="header-actions">
+        <button id="theme-toggle" class="icon-button" type="button" aria-label="Toggle colour theme" title="Toggle theme">
+          <span class="theme-icon" aria-hidden="true"></span>
+        </button>
+        <a class="button button-small" href="https://github.com/kill74/sharepoint-to-sql" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Hero -->
+    <section class="hero" id="top">
+      <div class="wrap hero-inner">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="dot"></span> v2.2 &middot; .NET 10 &middot; MIT licensed</p>
+          <h1>SharePoint Online,<br><span class="gradient-text">replicated to SQL Server.</span></h1>
+          <p class="lede">
+            An unattended console service that syncs SharePoint list data into SQL Server tables &mdash;
+            with incremental watermarks, safe schema evolution, transactional bulk writes and
+            app-only authentication.
+          </p>
+          <div class="hero-actions">
+            <a class="button" href="#quickstart">Get started</a>
+            <a class="button button-ghost" href="https://github.com/kill74/sharepoint-to-sql" target="_blank" rel="noopener">View source</a>
+          </div>
+          <dl class="hero-stats">
+            <div><dt>Runtime</dt><dd>.NET 10</dd></div>
+            <div><dt>Writes</dt><dd>SqlBulkCopy</dd></div>
+            <div><dt>Lists</dt><dd>Parallel</dd></div>
+            <div><dt>Auth</dt><dd>App-only</dd></div>
+          </dl>
+        </div>
+
+        <div class="hero-visual" aria-hidden="true">
+          <div class="terminal">
+            <div class="terminal-bar">
+              <span class="terminal-dots"><i></i><i></i><i></i></span>
+              <span class="terminal-title">sync &mdash; scheduled run</span>
+            </div>
+            <pre class="terminal-body"><code><span class="t-dim">$</span> dotnet run --project SPO2SQL.Console
+<span class="t-info">[info]</span> Health checks passed (SharePoint, SQL)
+<span class="t-info">[info]</span> Syncing 12 lists · max parallel 8
+<span class="t-ok">[ ok ]</span> Tasks       → 1,248 rows
+<span class="t-ok">[ ok ]</span> Invoices    →   316 rows
+<span class="t-ok">[ ok ]</span> Activities  → 4,902 rows
+<span class="t-dim">...</span>
+<span class="t-info">[info]</span> Transaction committed
+<span class="t-ok">[done]</span> Synchronization completed successfully
+<span class="t-dim">exit 0</span></code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Capabilities -->
+    <section id="capabilities" class="section">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">Why SPO2SQL</p>
+          <h2>Built for unattended, scheduled execution</h2>
+          <p class="section-sub">Configuration is validated at startup, I/O is cancellation-aware, and failures surface in the process exit code.</p>
+        </div>
+
+        <div class="card-grid">
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">⇄</div>
+            <h3>Full &amp; incremental sync</h3>
+            <p>A persisted UTC watermark drives <code>Modified &gt;= lastSync</code> queries on subsequent runs, so nothing changed during a run is lost.</p>
+          </article>
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">＋</div>
+            <h3>Safe schema evolution</h3>
+            <p>Destination tables are created on first run and extended additively when new columns appear. No destructive DDL, ever.</p>
+          </article>
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">◈</div>
+            <h3>Explicit mappings</h3>
+            <p>Per-list and per-column rules for inclusion, exclusion, destination names and SQL types come from the legacy XML configuration.</p>
+          </article>
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">↻</div>
+            <h3>Resilience</h3>
+            <p>Transient SharePoint and network failures are retried with exponential backoff and jitter. A cancelled run rolls back cleanly.</p>
+          </article>
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">▤</div>
+            <h3>Transactional bulk writes</h3>
+            <p>Pages stream into a staging table inside one SQL transaction per list via <code>SqlBulkCopy</code>, then a set-based upsert and the checkpoint commit together &mdash; a constant number of round trips.</p>
+          </article>
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">∥</div>
+            <h3>Bounded parallelism</h3>
+            <p>Independent lists sync concurrently with <code>MaxParallelLists</code> (default 8). A failure in one list does not stop the others.</p>
+          </article>
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">⚿</div>
+            <h3>App-only authentication</h3>
+            <p>Certificate-based client credentials work under MFA and Conditional Access. Username/password remains a legacy fallback.</p>
+          </article>
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">◉</div>
+            <h3>Observability</h3>
+            <p>Structured logging, OpenTelemetry metrics and a span per list sync, SharePoint read and SQL bulk copy &mdash; console or OTLP.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Architecture -->
+    <section id="architecture" class="section section-alt">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">Under the hood</p>
+          <h2>A small, testable core</h2>
+          <p class="section-sub">The console host owns configuration, DI, logging and exit-status policy. <code>SPO2SQL.Core</code> owns SharePoint, SQL, credential and mapping logic and receives a single immutable <code>SyncSettings</code> record.</p>
+        </div>
+
+        <div class="flow" role="img" aria-label="Host to options to sync settings to application to health checks and refresh lists to SharePoint and SQL Server">
+          <div class="flow-node"><span class="flow-label">Host</span><code>Program.cs</code></div>
+          <span class="flow-arrow" aria-hidden="true">→</span>
+          <div class="flow-node"><span class="flow-label">Options</span><code>IOptions&lt;T&gt;</code></div>
+          <span class="flow-arrow" aria-hidden="true">→</span>
+          <div class="flow-node"><span class="flow-label">Settings</span><code>SyncSettings</code></div>
+          <span class="flow-arrow" aria-hidden="true">→</span>
+          <div class="flow-node"><span class="flow-label">Application</span><code>BackgroundService</code></div>
+          <span class="flow-arrow" aria-hidden="true">→</span>
+          <div class="flow-node"><span class="flow-label">Sync</span><code>RefreshSQLLists</code></div>
+        </div>
+
+        <div class="arch-bottom">
+          <div class="arch-card">
+            <h3>Read path</h3>
+            <ul>
+              <li>MSAL token acquisition, cached per site</li>
+              <li>CSOM paged reads (mapped fields only, streamed page-by-page)</li>
+              <li>Cancellation-aware retry with jitter</li>
+              <li>Forward-only reader streams rows to SQL</li>
+            </ul>
+          </div>
+          <div class="arch-card">
+            <h3>Write path</h3>
+            <ul>
+              <li>Metadata watermark read before the sync</li>
+              <li>Additive DDL for new source columns</li>
+              <li>One <code>SqlBulkCopy</code> transaction per list</li>
+              <li>UTC watermark persisted on commit</li>
+            </ul>
+          </div>
+        </div>
+
+        <h3 class="subhead">Repository layout</h3>
+        <div class="tree" role="img" aria-label="Repository directory structure">
+<pre><code>src/
+  SPO2SQL.Console/     Host, options, startup, health checks
+  SPO2SQL.Core/
+    Configuration/     SyncSettings passed through the pipeline
+    Security/          Credential provider chain
+    SharePoint/        Auth, paged reads, retry, CAML
+    SqlServer/         Table management and transactional transfer
+    XmlConfig/         Legacy list/column mapping reader
+tests/                 xUnit unit tests
+docs/                  Configuration, security, performance notes</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- Quick start -->
+    <section id="quickstart" class="section">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">Get running</p>
+          <h2>Quick start</h2>
+          <p class="section-sub">Requires the .NET 10 SDK, SharePoint Online access and SQL Server rights to create and alter tables.</p>
+        </div>
+
+        <ol class="steps">
+          <li>
+            <span class="step-num">1</span>
+            <div>
+              <h3>Restore, build and test</h3>
+              <div class="code-block"><button class="copy-button" type="button" aria-label="Copy commands">Copy</button><pre><code>dotnet restore SPO2SQL.sln
+dotnet build SPO2SQL.sln --no-restore -warnaserror
+dotnet test SPO2SQL.sln --no-build --no-restore
+dotnet format SPO2SQL.sln --verify-no-changes --no-restore</code></pre></div>
+              <p>Warnings are treated as errors and nullable reference types are enforced without blanket suppressions.</p>
+            </div>
+          </li>
+          <li>
+            <span class="step-num">2</span>
+            <div>
+              <h3>Supply secrets outside source control</h3>
+              <div class="code-block"><button class="copy-button" type="button" aria-label="Copy commands">Copy</button><pre><code>export SPO2SQL_SharePoint__TenantId="..."
+export SPO2SQL_SharePoint__ClientId="..."
+export SPO2SQL_SharePoint__CertificatePath="/secure/spo2sql.pfx"
+export SPO2SQL_Sql__ConnectionString="Server=...;Encrypt=true;TrustServerCertificate=false;"</code></pre></div>
+              <p>App-only authentication is recommended. Legacy username/password is blocked unless explicitly opted in (<code>Application:AllowLegacyAuthentication</code>).</p>
+            </div>
+          </li>
+          <li>
+            <span class="step-num">3</span>
+            <div>
+              <h3>Run the sync</h3>
+              <div class="code-block"><button class="copy-button" type="button" aria-label="Copy command">Copy</button><pre><code>dotnet run --project src/SPO2SQL.Console/SPO2SQL.Console.csproj</code></pre></div>
+              <p><code>Application:DailyMode</code> selects incremental (<code>true</code>) or full current-time (<code>false</code>) mode. Exit codes: <code>0</code> success, <code>1</code> generic failure, <code>2</code> configuration invalid, <code>3</code> health-check failure, <code>4</code> partial failure, <code>5</code> already running. Pre-flight with <code>--validate-only</code> (no writes).</p>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- Configuration -->
+    <section id="configuration" class="section section-alt">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">Configure</p>
+          <h2>Configuration &amp; authentication</h2>
+          <p class="section-sub">Later sources win: <code>appsettings.json</code> → environment-specific JSON → user secrets → environment variables → <code>SPO2SQL_</code>-prefixed variables → command line.</p>
+        </div>
+
+        <div class="two-col">
+          <div>
+            <h3 class="subhead">Key settings</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Setting</th><th>Default</th><th>Purpose</th></tr></thead>
+                <tbody>
+                  <tr><td><code>Application:DailyMode</code></td><td><code>true</code></td><td>Incremental sync using the UTC watermark</td></tr>
+                  <tr><td><code>Application:MaxParallelLists</code></td><td><code>8</code></td><td>Concurrent list synchronization</td></tr>
+                  <tr><td><code>Sql:SharePointPageSize</code></td><td><code>500</code></td><td>Items per SharePoint page (falls back to <code>Sql:BatchSize</code>)</td></tr>
+                  <tr><td><code>Sql:SqlBulkCopyBatchSize</code></td><td><code>500</code></td><td>Rows per staging bulk-copy batch (falls back to <code>Sql:BatchSize</code>)</td></tr>
+                  <tr><td><code>Sql:CommandTimeoutSeconds</code></td><td><code>300</code></td><td>SQL command and bulk-copy timeout</td></tr>
+                  <tr><td><code>Sql:EnforceEncryption</code></td><td><code>true</code></td><td>Requires <code>Encrypt=true</code>, <code>TrustServerCertificate=false</code></td></tr>
+                  <tr><td><code>SharePoint:MaxRetries</code></td><td><code>3</code></td><td>Transient-failure retry count</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div>
+            <h3 class="subhead">Authentication modes</h3>
+            <div class="auth-grid">
+              <article class="auth-card featured">
+                <span class="badge">Recommended</span>
+                <h3>App-only</h3>
+                <p>Certificate-based client credentials for unattended jobs. Works under MFA and Conditional Access.</p>
+                <code>TenantId · ClientId · CertificatePath</code>
+              </article>
+              <article class="auth-card">
+                <span class="badge badge-muted">Legacy</span>
+                <h3>Username / password</h3>
+                <p>ROPC fallback for tenants that cannot use app-only. Blocked by MFA and emits a startup warning.</p>
+                <code>Username · Password</code>
+              </article>
+            </div>
+            <p class="note">SQL encryption is enforced by default. Keep <code>EnforceEncryption</code> enabled outside isolated development environments.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Performance -->
+    <section id="performance" class="section">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">Tuning</p>
+          <h2>Performance notes</h2>
+          <p class="section-sub">SPO2SQL is I/O-bound: time goes to SharePoint REST calls and SQL bulk copies. Tune the knobs, not the language.</p>
+        </div>
+
+        <div class="perf-grid">
+          <div class="perf-card">
+            <span class="perf-value">500</span>
+            <span class="perf-label">Batch size</span>
+            <p>Larger batches cut both SharePoint pages and SQL round trips. Configurable 10–1000.</p>
+          </div>
+          <div class="perf-card">
+            <span class="perf-value">8</span>
+            <span class="perf-label">Parallel lists</span>
+            <p>Independent lists run concurrently; the retry policy absorbs throttling.</p>
+          </div>
+          <div class="perf-card">
+            <span class="perf-value">1×</span>
+            <span class="perf-label">SQL round trip</span>
+            <p>Schema evolution reads all existing columns in one query, not one per column.</p>
+          </div>
+        </div>
+
+        <div class="callout">
+          <div class="callout-icon" aria-hidden="true">i</div>
+          <div>
+            <h3>Why not a native rewrite?</h3>
+            <p>
+              Porting field conversion to C++ would require marshalling SharePoint objects across the managed/native boundary
+              once per field per row. That costs more than the work it replaces. WinRT/C++/CLI are also Windows-only.
+              Profile with <code>dotnet-trace</code> before considering a native hot path.
+            </p>
+            <a class="inline-link" href="PERFORMANCE.html">Read the performance notes →</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Docs -->
+    <section id="docs" class="section section-alt">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">Reference</p>
+          <h2>Documentation</h2>
+          <p class="section-sub">Everything you need to configure, secure and operate the service.</p>
+        </div>
+
+        <div class="link-grid">
+          <a class="link-card" href="https://github.com/kill74/sharepoint-to-sql#readme" target="_blank" rel="noopener">
+            <span class="link-kind">README</span>
+            <strong>Overview &amp; getting started</strong>
+            <span>Capabilities, architecture, run and configuration reference.</span>
+            <span class="link-arrow" aria-hidden="true">↗</span>
+          </a>
+          <a class="link-card" href="Configuration/">
+            <span class="link-kind">Configuration</span>
+            <strong>List &amp; column mappings</strong>
+            <span>Legacy XML mapping format and migration guidance.</span>
+            <span class="link-arrow" aria-hidden="true">↗</span>
+          </a>
+          <a class="link-card" href="SECURITY.html">
+            <span class="link-kind">Security</span>
+            <strong>Secrets &amp; deployment</strong>
+            <span>Credential management, encryption, rotation and checklist.</span>
+            <span class="link-arrow" aria-hidden="true">↗</span>
+          </a>
+          <a class="link-card" href="OPERATIONS.html">
+            <span class="link-kind">Runbook</span>
+            <strong>Operations &amp; monitoring</strong>
+            <span>Deployment, exit codes, checkpoint-freshness alerts, rollback.</span>
+            <span class="link-arrow" aria-hidden="true">↗</span>
+          </a>
+          <a class="link-card" href="GRAPH-SPIKE.html">
+            <span class="link-kind">Spike</span>
+            <strong>Microsoft Graph decision</strong>
+            <span>Why the Graph prototype was evaluated, benchmarked and not adopted.</span>
+            <span class="link-arrow" aria-hidden="true">↗</span>
+          </a>
+          <a class="link-card" href="PERFORMANCE.html">
+            <span class="link-kind">Performance</span>
+            <strong>Tuning notes</strong>
+            <span>Applied optimizations and further knobs.</span>
+            <span class="link-arrow" aria-hidden="true">↗</span>
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div>
+        <span class="brand-name">SPO<span>2</span>SQL</span>
+        <p>SharePoint Online → SQL Server, reliably.</p>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/kill74/sharepoint-to-sql" target="_blank" rel="noopener">Source</a>
+        <a href="https://github.com/kill74/sharepoint-to-sql/issues" target="_blank" rel="noopener">Issues</a>
+        <a href="https://github.com/kill74/sharepoint-to-sql/blob/master/LICENSE" target="_blank" rel="noopener">MIT License</a>
+      </div>
+      <p class="footer-note">Built with .NET 10. Docs deployed with GitHub Actions.</p>
+    </div>
+  </footer>
+</body>
+</html>

@@ -64,12 +64,13 @@ jobs:
       - name: Generate SBOM
         env:
           RELEASE_VERSION: ${{ github.ref_name }}
-          # sbom-tool ships on .NET 8; the runner only has .NET 10 installed.
-          DOTNET_ROLL_FORWARD: LatestMajor
         run: |
           dotnet tool install --global Microsoft.Sbom.DotNetTool --version 4.1.13
           export PATH="$PATH:$HOME/.dotnet/tools"
-          sbom-tool generate -b "publish/${{ matrix.rid }}" -bc . \
+          # sbom-tool ships on .NET 8 and the runner only has .NET 10: roll
+          # forward for the tool invocation only (applying it to
+          # `dotnet tool install` crashes on .NET 10).
+          DOTNET_ROLL_FORWARD=LatestMajor sbom-tool generate -b "publish/${{ matrix.rid }}" -bc . \
             -pn SPO2SQL -pv "${RELEASE_VERSION#v}" \
             -ps "kill74" -nsb "https://github.com/kill74/sharepoint-to-sql"
 

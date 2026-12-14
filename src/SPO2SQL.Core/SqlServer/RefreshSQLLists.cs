@@ -176,6 +176,11 @@ internal sealed class RefreshSQLLists
             Logger.LogInformation(
                 $"Sync summary: {succeededLists}/{activeLists.Length} list(s) succeeded, {failedLists} failed, {lockHeldLists} already running (skipped).");
 
+            if (settings.EnableMetrics && lockHeldLists > 0)
+            {
+                SyncMetrics.RecordLockHeld(lockHeldLists);
+            }
+
             if (ResolveOutcome(failedLists, succeededLists, lockHeldLists) is string outcome)
             {
                 if (outcome == "partial")
@@ -301,6 +306,15 @@ internal sealed class RefreshSQLLists
 
         catch (OperationCanceledException)
         {
+            if (settings.EnableMetrics)
+            {
+                statistics.EndTime = DateTime.UtcNow;
+                statistics.TotalItemsProcessed = sqlInteraction?.ItemsRead ?? 0;
+                statistics.FailedUpdates = statistics.TotalItemsProcessed;
+                string cancelledMode = sqlInteraction?.ModeName ?? (daily ? "Incremental" : "Full");
+                SyncMetrics.RecordFailure(statistics, listName, cancelledMode == "Incremental");
+            }
+
             throw;
         }
         catch (Exception ex)

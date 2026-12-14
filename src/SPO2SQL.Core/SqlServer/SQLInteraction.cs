@@ -388,6 +388,8 @@ internal sealed class SQLInteraction : IDisposable, IAsyncDisposable
 
         try
         {
+            Logger.LogInformation($"[Apply] RunId={runId} list={List.Name} mode={mode}");
+
             var request = new ApplyRequest
             {
                 Snapshot = CurrentTime,

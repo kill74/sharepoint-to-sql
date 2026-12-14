@@ -111,6 +111,39 @@ public class SyncMetricsTests
     }
 
     [Fact]
+    public void RecordLockHeld_EmitsLockHeldCounter()
+    {
+        var measurements = new List<(string Name, double Value)>();
+
+        using var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, meterListener) =>
+            {
+                if (instrument.Meter.Name == SyncMetrics.MeterName)
+                {
+                    meterListener.EnableMeasurementEvents(instrument);
+                }
+            }
+        };
+
+        listener.SetMeasurementEventCallback<int>((instrument, measurement, _, _) =>
+            measurements.Add((instrument.Name, measurement)));
+        listener.Start();
+
+        try
+        {
+            SyncMetrics.RecordLockHeld(2);
+            SyncMetrics.RecordLockHeld(0);
+        }
+        finally
+        {
+            listener.Dispose();
+        }
+
+        measurements.Should().ContainSingle(x => x.Name == "spo2sql.lists.lockheld" && x.Value == 2);
+    }
+
+    [Fact]
     public void SetCheckpointAge_PublishesGaugeMeasurement()
     {
         var measurements = new List<(string Name, double Value)>();

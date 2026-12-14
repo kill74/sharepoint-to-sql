@@ -32,6 +32,9 @@ public static class SyncMetrics
     private static readonly Counter<int> ListsFailed =
         Meter.CreateCounter<int>("spo2sql.lists.failed", description: "Lists that failed to synchronize");
 
+    private static readonly Counter<int> ListsLockHeld =
+        Meter.CreateCounter<int>("spo2sql.lists.lockheld", description: "Lists skipped because another run held their lock");
+
     private static readonly Counter<int> ItemsProcessed =
         Meter.CreateCounter<int>("spo2sql.items.processed", unit: "items", description: "Items read from SharePoint");
 
@@ -70,6 +73,15 @@ public static class SyncMetrics
         ItemsProcessed.Add(statistics.TotalItemsProcessed, tags);
         ItemsFailed.Add(statistics.FailedUpdates, tags);
         SyncDuration.Record(statistics.Duration.TotalSeconds, tags);
+    }
+
+    /// <summary>Records lists skipped because another run held their lock (not failures of this run).</summary>
+    public static void RecordLockHeld(int count)
+    {
+        if (count > 0)
+        {
+            ListsLockHeld.Add(count);
+        }
     }
 
     /// <summary>Publishes the age of a list's persisted checkpoint for the freshness gauge.</summary>

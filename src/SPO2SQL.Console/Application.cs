@@ -670,7 +670,7 @@ public sealed class Application : BackgroundService
         }
     }
 
-    private static string MaskConnectionString(string connectionString)
+    internal static string MaskConnectionString(string connectionString)
     {
         if (string.IsNullOrWhiteSpace(connectionString))
         {

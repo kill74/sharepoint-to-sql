@@ -149,6 +149,39 @@ public class CheckMappedFieldsTests
     }
 }
 
+public class MaskConnectionStringTests
+{
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void EmptyConnectionString_IsReportedAsNotConfigured(string connectionString)
+    {
+        Application.MaskConnectionString(connectionString)
+            .Should().Contain("not configured");
+    }
+
+    [Fact]
+    public void ConnectionStringWithPassword_ShowsOnlyServerAndHidesCredentials()
+    {
+        string masked = Application.MaskConnectionString(
+            "Server=sql01;Database=SPO2SQL;User Id=spo2sql;Password=TopSecret123;");
+
+        masked.Should().Contain("Server=sql01");
+        masked.Should().Contain("credentials hidden");
+        masked.Should().NotContain("TopSecret123");
+        masked.Should().NotContain("spo2sql");
+        masked.Should().NotContain("Password");
+    }
+
+    [Fact]
+    public void UnparseableConnectionString_LeaksNothing()
+    {
+        string masked = Application.MaskConnectionString("totally-bogus-value");
+
+        masked.Should().NotContain("totally-bogus-value");
+    }
+}
+
 public class ConnectionStringPolicyTests
 {
     // Evaluator inputs are the values Application.ValidateSqlEncryption reads

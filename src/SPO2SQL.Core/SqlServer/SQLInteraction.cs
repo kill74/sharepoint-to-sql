@@ -337,7 +337,7 @@ internal sealed class SQLInteraction : IDisposable, IAsyncDisposable
             // earlier than the persisted checkpoint and be missed forever by
             // a bare >= watermark. Re-reading the overlap window is safe
             // (idempotent upsert by SourceItemId).
-            List.IncrementalFromUtc = lastSync.Value.AddMinutes(-5);
+            List.IncrementalFromUtc = ComputeIncrementalFrom(lastSync.Value);
             List.IncrementalToUtc = CurrentTime;
         }
 
@@ -700,6 +700,19 @@ internal sealed class SQLInteraction : IDisposable, IAsyncDisposable
             _ => null
         };
     }
+
+    /// <summary>
+    /// Safety overlap subtracted from the persisted checkpoint when seeding
+    /// an incremental window. SharePoint Modified timestamps are server-clock;
+    /// the checkpoint is local-clock — if the host clock runs ahead, an item
+    /// edited during the previous run could carry a Modified earlier than the
+    /// checkpoint and be missed forever by a bare >= watermark. Re-reading
+    /// the overlap is safe (idempotent upsert by SourceItemId).
+    /// </summary>
+    internal static readonly TimeSpan IncrementalOverlap = TimeSpan.FromMinutes(5);
+
+    internal static DateTime ComputeIncrementalFrom(DateTime lastSyncUtc) =>
+        lastSyncUtc - IncrementalOverlap;
 
     internal static object ConvertFieldValue(object obj) => obj switch
     {

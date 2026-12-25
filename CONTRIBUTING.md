@@ -55,6 +55,28 @@ you cannot, say so explicitly in the PR (the template has a checkbox).
   `CHANGELOG.md` ([Unreleased]) when behaviour, configuration, or operations
   change.
 
+### Updating dependencies
+
+Package versions are centralised in `Directory.Packages.props` (CPM) and every
+project commits a `packages.lock.json`; CI restores with `--locked-mode`, which
+requires **all** lock files to agree with the CPM versions.
+
+Dependabot only rewrites the lock files of projects that *directly* declare a
+bumped package, so a NuGet version bump usually leaves the other lock files
+stale and CI fails with `NU1004` ("lock file is inconsistent with the project
+dependencies"). Before merging any Dependabot NuGet PR (or any manual CPM
+version change), regenerate the full lock set and commit it together with the
+version bump:
+
+```bash
+dotnet restore --force-evaluate   # rewrites every packages.lock.json
+git add Directory.Packages.props '**/packages.lock.json'
+```
+
+Do not merge a red Dependabot NuGet PR by admin override, and do not delete the
+lock files to make CI pass — they are the supply-chain control that pins exact
+package versions and content hashes.
+
 ## Pull requests
 
 Fill in the PR template honestly — commands run, suites passed, and anything

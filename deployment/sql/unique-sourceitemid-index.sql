@@ -14,11 +14,17 @@
       3. creates UNIQUE INDEX IX_<table>_SourceItemId ... WHERE SourceItemId
          IS NOT NULL (the same index the application creates for new tables).
 
-    Each table runs in its own transaction. De-duplication keeps, per
-    SourceItemId, the row with the latest non-NULL Snapshot (then latest
-    non-NULL SyncRunId, then the physically last row) — exact duplicates
-    are resolved deterministically. On unexpected errors the table is
-    rolled back unchanged and the script prints FAILED for it.
+    Each table is processed in three independent batches guarded by
+    TRY/CATCH (T-SQL does not implicitly transactionalize EXEC, so there
+    is no per-table rollback). De-duplication keeps, per SourceItemId, the
+    row with the latest non-NULL Snapshot (then latest non-NULL SyncRunId,
+    then the physically last row) — exact duplicates are resolved
+    deterministically. On an unexpected error the script prints FAILED for
+    that table and continues; the steps are idempotent, so re-running the
+    script after fixing the cause is safe (migrated tables are skipped).
+    Note: a failure between step 1 (drop non-unique index) and step 3
+    (create unique index) can leave a table without a SourceItemId index —
+    re-run to complete the migration.
 
     BEFORE RUNNING:
       * Take a full backup (or test on a restored copy first).

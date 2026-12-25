@@ -4,6 +4,14 @@
        solution. To update a dependency, change it here only. -->
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <!-- Pin transitive CPM packages to the central version. Without this, a
+         transitive dependency can drag a CPM-managed package (e.g.
+         Microsoft.Extensions.Options) below its pinned range, which produces
+         a lock file whose resolved version contradicts its own requested
+         range — the class of inconsistency the locked-mode restore and the
+         NU1004 check reject. Verified: this only aligns Options and
+         Primitives to the 10.0.16 pin; no other package versions change. -->
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
 
   <ItemGroup>

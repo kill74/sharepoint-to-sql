@@ -43,6 +43,7 @@ internal sealed class Program
         try
         {
             ValidateEnvironmentKeys();
+            WarnAboutLegacyEnvCredentials();
             var builder = CreateBuilder(args);
             webhookUrl ??= builder.Configuration.GetValue<string>("Application:AlertWebhookUrl");
             var host = builder.Build();
@@ -191,6 +192,40 @@ internal sealed class Program
         }
     }
 
+    /// <summary>
+    /// The legacy SPO_USERNAME/SPO_PASSWORD/SQL_CONNECTION_STRING environment
+    /// variables are consumed by Core's EnvCredentialProvider fallback chain,
+    /// which only engages when the primary configuration supplies no
+    /// connection string. Setting SQL_CONNECTION_STRING alone is silently
+    /// inert there (the provider requires both SPO vars); warn so operators
+    /// are not misled, and point at the documented SPO2SQL_ config keys.
+    /// </summary>
+    private static void WarnAboutLegacyEnvCredentials()
+    {
+        string? legacyConn = Environment.GetEnvironmentVariable("SQL_CONNECTION_STRING");
+        if (string.IsNullOrWhiteSpace(legacyConn))
+        {
+            return;
+        }
+
+        // Only warn when the legacy chain would actually be consulted: with
+        // app-only auth or a configured connection string elsewhere, the
+        // legacy provider never runs and the variable is irrelevant.
+        bool legacySpCredentialsSet =
+            !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SPO_USERNAME")) &&
+            !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SPO_PASSWORD"));
+
+        if (legacySpCredentialsSet)
+        {
+            return;
+        }
+
+        Console.Error.WriteLine(
+            "WARNING: SQL_CONNECTION_STRING is set but will be ignored unless SPO_USERNAME and " +
+            "SPO_PASSWORD are also set (legacy credential chain). Prefer the documented " +
+            "SPO2SQL_Sql__ConnectionString configuration key instead.");
+    }
+
     /// <summary>Rejects unknown keys in the Application/SharePoint/Sql configuration sections.</summary>
     private static void ValidateKnownConfigurationKeys(Microsoft.Extensions.Configuration.ConfigurationManager configuration)
     {
@@ -323,16 +358,10 @@ internal sealed class Program
     internal static bool TryValidateSwitches(string[] args, out string? error)
     {
         var seenSafetyValues = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        bool expectValue = false;
 
-        foreach (string arg in args)
+        for (int i = 0; i < args.Length; i++)
         {
-            if (expectValue)
-            {
-                // Value of the preceding valueless switch (--Key value form).
-                expectValue = false;
-                continue;
-            }
+            string arg = args[i];
 
             if (!arg.StartsWith("--", StringComparison.Ordinal) || arg.Length <= 2)
             {
@@ -344,11 +373,28 @@ internal sealed class Program
             int equals = namePart.IndexOf('=');
             string key = equals >= 0 ? namePart[..equals] : namePart;
 
+            // A bare switch (no '=') takes its value from the next argument
+            // (--Key value form). Fail closed when no value actually follows:
+            // the command-line binder treats a valueless known key as absent,
+            // so a trailing --Application:ValidateOnly would silently run a
+            // real sync instead of the intended validate-only.
+            bool requiresValue = equals < 0;
+            if (requiresValue &&
+                (i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal)))
+            {
+                error = $"Switch '--{key}' requires a value (e.g. --{key}=value or --{key} value).";
+                return false;
+            }
+
             // HostApplicationBuilderSettings-supported bare switches.
             if (string.Equals(key, "contentroot", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(key, "environment", StringComparison.OrdinalIgnoreCase))
             {
-                expectValue = equals < 0;
+                if (requiresValue)
+                {
+                    i++; // consume the value argument
+                }
+
                 continue;
             }
 
@@ -367,7 +413,10 @@ internal sealed class Program
                 return false;
             }
 
-            expectValue = equals < 0;
+            if (requiresValue)
+            {
+                i++; // consume the value argument
+            }
 
             // Conflicting duplicate safety switches (last-wins in the binder)
             // are an operator error: fail closed instead of silently picking

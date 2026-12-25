@@ -5,6 +5,12 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    ignore:
+      # FluentAssertions 7+ moved to the Xceed Community License: commercial
+      # use requires a paid license. This repo stays on the Apache-2.0 line
+      # (see the note in Directory.Packages.props). Do not bump past 6.x.
+      - dependency-name: "FluentAssertions"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

@@ -140,8 +140,31 @@ public class ListItemDataReaderTests
             ]);
 
         reader.Read().Should().BeTrue();
-        reader.GetValue(2).Should().Be(1.5m);
+        // Assert the runtime type explicitly: FluentAssertions' .Be(1.5m)
+        // accepts a Double 1.5 via type-loose numeric comparison, so a bare
+        // .Be would not catch a missing decimal coercion (regression guard).
+        object amount = reader.GetValue(2);
+        amount.Should().BeOfType<decimal>().Which.Should().Be(1.5m);
         reader.GetValue(3).Should().Be(42);
+    }
+
+    [Fact]
+    public void Read_WithStringValueForDecimalColumn_CoercesToDecimal()
+    {
+        // A Note/Text field mapped to [decimal] delivers a string; it must be
+        // converted, not passed through as string (GetFieldType reports decimal).
+        var item = new FakeSyncItem(8, new Dictionary<string, object>
+        {
+            ["Price"] = "19.99"
+        });
+        using var reader = new ListItemDataReader(
+            [item],
+            [("Price", "Price")],
+            Snapshot,
+            [new SqlColumn("Price", "[decimal](18,2)")]);
+
+        reader.Read().Should().BeTrue();
+        reader.GetValue(2).Should().BeOfType<decimal>().Which.Should().Be(19.99m);
     }
 
     private static readonly string[] ChoicesAB = ["a", "b"];

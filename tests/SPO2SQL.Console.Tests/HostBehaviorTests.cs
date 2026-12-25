@@ -40,6 +40,9 @@ public class ProgramSwitchTests
     [InlineData(new[] { "--Application:ValidateOnly=true", "--Application:ValidateOnly=false" }, false)]
     [InlineData(new[] { "--Application:ListFilter=A", "--Application:ListFilter=B" }, false)]
     [InlineData(new[] { "--validate-only=garbage" }, false)]
+    [InlineData(new[] { "--Application:ValidateOnly" }, false)] // trailing valueless known key: fail closed
+    [InlineData(new[] { "--Sql:BatchSize" }, false)] // trailing valueless known key: fail closed
+    [InlineData(new[] { "--Application:ValidateOnly", "--Application:ListFilter=A" }, false)] // value is another switch
     public void TryValidateSwitches_FailClosedOnMistypedOrUnknownSwitches(string[] args, bool expectedValid)
     {
         string[] normalized = Program.NormalizeArgs(args);
@@ -47,6 +50,17 @@ public class ProgramSwitchTests
         bool valid = Program.TryValidateSwitches(normalized, out string? error);
 
         valid.Should().Be(expectedValid, $"error was: {error}");
+    }
+
+    [Fact]
+    public void TryValidateSwitches_SpaceSeparatedValueForm_StillValid()
+    {
+        // The legitimate --Key value form must keep working after the
+        // trailing-valueless hardening.
+        Program.TryValidateSwitches(["--Sql:BatchSize", "500"], out string? error)
+            .Should().BeTrue($"error was: {error}");
+        Program.TryValidateSwitches(["--contentroot", "/srv/spo2sql"], out error)
+            .Should().BeTrue($"error was: {error}");
     }
 
     [Fact]
@@ -166,11 +180,26 @@ public class MaskConnectionStringTests
         string masked = Application.MaskConnectionString(
             "Server=sql01;Database=SPO2SQL;User Id=spo2sql;Password=TopSecret123;");
 
-        masked.Should().Contain("Server=sql01");
+        masked.Should().Contain("Data Source=sql01");
         masked.Should().Contain("credentials hidden");
         masked.Should().NotContain("TopSecret123");
         masked.Should().NotContain("spo2sql");
         masked.Should().NotContain("Password");
+    }
+
+    [Fact]
+    public void ConnectionStringWithServerSubstringInValue_LeaksNothing()
+    {
+        // The masker must parse with the connection-string tokenizer, not a
+        // regex: a value containing a literal "Server=" must not be echoed.
+        string masked = Application.MaskConnectionString(
+            "Password=p;Server=q;Server=sql01;User Id=spo2sql;Password=TopSecret123;");
+
+        masked.Should().Contain("Data Source=sql01");
+        masked.Should().Contain("credentials hidden");
+        masked.Should().NotContain("TopSecret123");
+        masked.Should().NotContain("spo2sql");
+        masked.Should().NotContain("Server=q");
     }
 
     [Fact]

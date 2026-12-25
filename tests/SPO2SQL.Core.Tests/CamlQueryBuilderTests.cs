@@ -92,6 +92,19 @@ public class CamlQueryBuilderTests
     }
 
     [Fact]
+    public void BuildAllItemsQuery_WithoutViewFields_StillOrdersByIdForStablePaging()
+    {
+        // The no-column-mapping full-sync path must still pin OrderBy ID:
+        // without it, position-token paging can skip items between pages.
+        var result = CamlQueryBuilder.BuildAllItemsQuery(500);
+
+        result.Should().Contain("<OrderBy>")
+              .And.Contain("<FieldRef Name='ID' Ascending='TRUE' />")
+              .And.Contain("<RowLimit>500</RowLimit>");
+        result.Should().NotContain("<ViewFields>");
+    }
+
+    [Fact]
     public void BuildAllItemsQuery_WithNonPositiveRowLimit_ThrowsArgumentException()
     {
         var act = () => CamlQueryBuilder.BuildAllItemsQuery(0);

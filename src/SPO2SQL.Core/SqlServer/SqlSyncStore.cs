@@ -169,7 +169,25 @@ internal sealed class SqlSyncStore
             return;
         }
 
-        await ReleaseAppLockAsync(SyncLockResource(), cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await ReleaseAppLockAsync(SyncLockResource(), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // The sync lock belongs to this session; if release failed it
+            // stays held while the session lives. The caller's pool-clear
+            // alone does not destroy an open connection, so the locked
+            // session could return to the pool and block later runs. Mark
+            // the lock as no longer tracked by this store and recover the
+            // session (same idiom as the schema-lock path) so the locked
+            // session is destroyed instead of pooled.
+            Logger.LogError("[SyncLock] Failed to release sync lock; recovering session", ex);
+            _syncLockHeld = false;
+            await RecoverSessionAfterLockReleaseFailureAsync().ConfigureAwait(false);
+            throw;
+        }
+
         _syncLockHeld = false;
     }
 

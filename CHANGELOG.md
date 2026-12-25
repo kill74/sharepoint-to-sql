@@ -6,6 +6,23 @@ curated summary.
 
 ## [Unreleased]
 
+- Bug-hunt fixes (swarm audit): full-sync reads with no column mapping now pin
+  `OrderBy ID` so position-token paging cannot skip items (a skipped item in a
+  full sync would otherwise be soft-deleted as if absent); `double`/`string`
+  values destined for `[decimal]`/`[money]` columns are now coerced instead of
+  reaching `SqlBulkCopy` with a contradicting runtime type; a trailing
+  valueless `--Section:Key` switch fails closed instead of silently running a
+  real sync when `--Application:ValidateOnly` was intended; a failed sync-lock
+  release now destroys the pooled session instead of returning a locked
+  session to the pool; connection-string masking parses with the SQL builder
+  so a value containing `Server=` can no longer leak a fragment into the
+  startup log; a lone legacy `SQL_CONNECTION_STRING` env var now warns instead
+  of being silently ignored.
+- Dependency hygiene: `CentralPackageTransitivePinningEnabled` keeps CPM
+  packages (e.g. `Microsoft.Extensions.Options`) at the pinned version across
+  all lock files, removing a resolved-below-requested inconsistency;
+  `CONTRIBUTING.md` documents the `--force-evaluate` lock-file regeneration
+  required before merging Dependabot NuGet PRs.
 - Final pre-publication audit fixes: clock-skew safety overlap on the
   incremental watermark; schema-lock release failures now destroy the pooled
   session; mixed success + lock-held runs exit correctly (already-running

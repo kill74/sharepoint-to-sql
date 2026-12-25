@@ -162,9 +162,11 @@ public class SPOList : Context
             };
         }
 
-        return viewFields != null
-            ? new CamlQuery { ViewXml = CamlQueryBuilder.BuildAllItemsQuery(PageSize, viewFields) }
-            : CamlQuery.CreateAllItemsQuery(PageSize);
+        // Route the no-mapping case through the same builder as the mapped
+        // case: CreateAllItemsQuery emits no <OrderBy>, and without the
+        // OrderBy ID pin, position-token paging can skip items between pages
+        // (a skipped item in a full sync would be soft-deleted as absent).
+        return new CamlQuery { ViewXml = CamlQueryBuilder.BuildAllItemsQuery(PageSize, viewFields) };
     }
 
     /// <summary>

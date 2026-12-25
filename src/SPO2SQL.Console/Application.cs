@@ -685,14 +685,23 @@ public sealed class Application : BackgroundService
             return "****** (not configured)";
         }
 
-        var serverMatch = System.Text.RegularExpressions.Regex.Match(
-            connectionString,
-            @"((?:Server|Data\s*Source|Address|Addr|Network\s*Address)\s*=\s*[^;]+)",
-            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-
-        if (serverMatch.Success)
+        // Parse with the builder instead of regex-matching the raw string:
+        // values may contain '=' or ';' (e.g. a password like "p;Server=q"),
+        // which a regex cannot distinguish from real key boundaries, and only
+        // the builder's tokenizer knows the difference. Echo the canonical
+        // Data Source only — never a raw substring of the connection string.
+        try
         {
-            return $"{serverMatch.Groups[1].Value};****** (credentials hidden)";
+            var builder = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connectionString);
+            string? dataSource = builder.DataSource;
+            if (!string.IsNullOrWhiteSpace(dataSource))
+            {
+                return $"Data Source={dataSource};****** (credentials hidden)";
+            }
+        }
+        catch (ArgumentException)
+        {
+            // Unparsable: fall through to the generic mask (never echo input).
         }
 
         return "****** (connection string configured)";

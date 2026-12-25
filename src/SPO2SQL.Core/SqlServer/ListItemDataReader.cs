@@ -266,7 +266,13 @@ internal sealed class ListItemDataReader : IDataReader
                     $"Cannot convert value '{PreviewValue(value)}' to Boolean for column '{columnName}'.");
             }
 
-            if (targetType.IsPrimitive || targetType == typeof(DateTime) ||
+            // decimal is not a primitive type in .NET, so it must be listed
+            // explicitly: without it a double/string destined for a
+            // [decimal]/[money] column falls through unconverted and
+            // GetFieldType (which reports decimal) contradicts the runtime
+            // value handed to SqlBulkCopy.
+            if (targetType.IsPrimitive || targetType == typeof(decimal) ||
+                targetType == typeof(DateTime) ||
                 targetType == typeof(DateTimeOffset) || targetType == typeof(TimeSpan))
             {
                 return Convert.ChangeType(value, targetType, CultureInfo.InvariantCulture) ?? value;

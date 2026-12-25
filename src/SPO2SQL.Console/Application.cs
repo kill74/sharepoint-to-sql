@@ -692,6 +692,10 @@ public sealed class Application : BackgroundService
         // Data Source only — never a raw substring of the connection string.
         try
         {
+            // The builder only parses the string to read DataSource for the
+            // log mask; no SqlConnection is created or opened here, so the
+            // Encrypt=True rule does not apply.
+            // codeql[cs/insecure-sql-connection] masking-only parse; no connection is opened
             var builder = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connectionString);
             string? dataSource = builder.DataSource;
             if (!string.IsNullOrWhiteSpace(dataSource))
